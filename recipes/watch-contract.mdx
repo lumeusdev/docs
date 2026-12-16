@@ -202,15 +202,16 @@ On Mainnet:
 
 | Request | Credits |
 | --- | --- |
-| Contract activity, per started 100 records | 5 (an empty page costs 5 too) |
-| With `topic1`, `topic2` or `topic3`, per started 100 records | 1 |
+| Contract activity, per started 100 records | 25 (an empty page costs 25 too) |
+| With `topic1`, `topic2` or `topic3`, per started 100 records (Starter and up) | 25 |
 
-Polling every 30 seconds costs at least 14,400 credits a day on plain contract
-activity, about 432,000 a month. That is more than the Free plan's 250,000
-(used up in about 17 days, then `402`), and fits Starter. With a topic filter
-the same follower costs about 86,400 a month. To spend less, poll less often or
+Polling every 30 seconds costs at least 72,000 credits a day on plain contract
+activity, about 2,160,000 a month. That uses up the Free plan's 100,000 in under
+two days and Starter's 1,000,000 in about two weeks (then `402`), and fits
+Growth. A topic filter costs
+the same per page and returns only the events that name your address. To spend less, poll less often or
 use a [webhook](/webhooks/overview) with `contract_addr`, which pushes each
-event for 1 credit per delivered event. See [Limits and credits](/guides/limits).
+event for 5 credits per delivered event. See [Limits and credits](/guides/limits).
 
 ## Next
 

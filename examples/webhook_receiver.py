@@ -24,6 +24,7 @@ PORT = int(os.environ.get("PORT", "3000"))
 MAX_BODY = 256 * 1024  # deliveries are at most 64 KiB
 TOLERANCE_SECONDS = 300
 SIGNATURE = re.compile(r"^t=([0-9]{1,12}),v1=([a-fA-F0-9]{64})$")
+SECRET = re.compile(r"whsec_[0-9a-f]{64}")  # the format Lumeus issues
 
 
 class WebhookError(Exception):
@@ -44,7 +45,16 @@ def _check(header, payload, secrets, now):
 
 
 def verify_webhook(raw_body, headers, secrets, now=None, require_context=True):
-    """Verify a delivery. headers must be case-insensitive (http.server headers are)."""
+    """Verify a delivery. headers must be case-insensitive (http.server headers are).
+
+    secrets is a non-empty list of the subscription's full whsec_ secrets ("whsec_"
+    plus 64 hex characters; both during a key rotation). Anything else, such as a
+    bare string, an empty list or an empty secret, raises invalid_verifier_input:
+    an empty or guessable key would let anyone sign a delivery.
+    """
+    if (not isinstance(raw_body, (bytes, bytearray)) or not isinstance(secrets, (list, tuple)) or not secrets
+            or not all(isinstance(s, str) and SECRET.fullmatch(s) for s in secrets)):
+        raise WebhookError("invalid_verifier_input")
     now = time.time() if now is None else now
     timestamp = _check(headers.get("X-Webhook-Signature"), raw_body, secrets, now) or _check(
         headers.get("X-Webhook-Next-Signature"), raw_body, secrets, now)

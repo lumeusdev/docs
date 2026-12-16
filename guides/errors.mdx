@@ -47,13 +47,13 @@ from the Stellar node.
 | 204 | Success with no body: a Webhooks key revocation, or an RPC notification (a call without `id`). |
 | 400 / 413 | Fix the input. Unknown or repeated query parameters return `400` rather than being ignored. Do not retry unchanged. |
 | 401 | Check the key, the product and the network. The message names the right host for a wrong-network key. |
-| 402 | Mainnet credits are used up on Free, or the request reaches past the plan's history. Testnet never returns `402`. |
-| 403 | The key or account cannot do this (read key, publishable key, unconfirmed email, plan limit). |
+| 402 | Mainnet only. The monthly credits are used up (`payment_required`), the Activity request reaches past the plan's history (`history_out_of_plan`), it uses topic search or the `/activity` feed on Free (`plan_upgrade_required`), or a Free workspace has not verified a card (`card_required`, Activity, Assets and RPC); a Free organization creating a Mainnet webhook endpoint also gets `payment_required`. Data requests on Testnet never return `402`; the Webhooks API answers `402 plan_upgrade_required` on both networks when a change would pass the plan's watched-address allowance or create an endpoint without any address, asset or contract (Enterprise only). See [plan limits](#plan-limits). |
+| 403 | The key or account cannot do this (read key, publishable key, unconfirmed email, plan limit such as the webhook endpoint count). |
 | 404 | Check the identifier, organization and network. |
 | 409 | Resolve the conflict: a generation change, an `Idempotency-Key` reused with a different request, or a resource state that does not allow the action. |
 | 410 | The resource or saved result is gone. A new request cannot restore it. |
 | 412 / 428 | Webhooks only: the subscription `ETag` is stale (`412`) or `If-Match` is missing (`428`). See [ETags](#etags-and-preconditions). |
-| 429 | Wait `Retry-After` seconds: a per-minute rate limit, or the daily Testnet request cap (`Retry-After` counts to 00:00 UTC). See [rate limits](/guides/rate-limits). |
+| 429 | Wait `Retry-After` seconds: a per-minute rate limit or the daily Testnet request cap (`rate_limited`; for the cap `Retry-After` counts to 00:00 UTC), or the plan's parallel Activity queries (`concurrency_limited`, `Retry-After: 1`). See [rate limits](/guides/rate-limits). |
 | 503 | Temporary; the `code` says why and `Retry-After` says when to retry. One exception: a webhook create that says the endpoint kind is [not enabled on this network](#webhooks-not-enabled-on-a-network) is a configuration state, so do not retry it in a loop. |
 | Other 5xx | Unexpected failure. A timeout is not proof that a write did not happen. |
 
@@ -65,7 +65,10 @@ New codes may be added; treat an unknown code by its HTTP status.
 | --- | --- | --- | --- |
 | `invalid_request` | 400 | Invalid input: a bad parameter, an unknown or repeated query parameter, or a malformed `Idempotency-Key`. Webhooks also uses it for an oversized request body (413). | Fix the request. Do not retry it unchanged. |
 | `unauthorized` | 401 | Missing, revoked, invalid or wrong-network key. | Check the key, product and network. |
-| `payment_required` | 402 | Mainnet credit quota used up, or the request reaches past the plan's history. | Upgrade, wait for the next period, or read a more recent range. |
+| `payment_required` | 402 | The plan's monthly Mainnet credits are used up (every plan except Enterprise), or a Free organization creates a Mainnet webhook endpoint. | [Upgrade](https://app.lumeus.dev/plans), wait for the next period, or read a more recent range. |
+| `card_required` | 402 | Mainnet on the Free plan (Activity, Assets and RPC): the workspace has not verified a card yet. | Verify a card on the [Billing page](https://app.lumeus.dev/billing). Stripe saves it and never charges it; one card verifies one workspace. Or upgrade. Testnet needs no card. |
+| `plan_upgrade_required` | 402 | The plan does not include this: Mainnet Activity topic search and the `/activity` feed on Free, or (Webhooks, both networks) more watched addresses than the plan's allowance or an endpoint without any address, asset or contract. | Activity: upgrade to Starter or higher, or use Testnet, where every plan has it. Webhooks: remove watched addresses or upgrade; add an address, asset or contract (all-event endpoints are Enterprise). |
+| `history_out_of_plan` | 402 | Mainnet Activity: the range, cursor, pinned snapshot or transaction is older than the plan's history reach. The message names the first readable ledger. | Start at or after that ledger, or upgrade for longer history. |
 | `forbidden` | 403 | The key or account policy does not allow this action. | Use a key with the needed access. |
 | `not_found` | 404 | The resource does not exist in this organization and network. Webhooks also uses it for a deleted subscription (410). | Check the identifier, organization and network. |
 | `topic_search_disabled` | 404 | Contract-event topic search is not enabled on this network. | Use plain contract activity. |
@@ -76,7 +79,8 @@ New codes may be added; treat an unknown code by its HTTP status.
 | `precondition_failed` | 412 | Webhooks: the subscription version changed. | Read it again for the current `ETag`, then decide. |
 | `response_too_large` | 413 | The result exceeds the response budget. | Lower `limit` or narrow the request. |
 | `precondition_required` | 428 | Webhooks: `If-Match` is required. | Send the subscription `ETag` as `If-Match`. |
-| `rate_limited` | 429 | A rate, concurrency or credit-cap limit, or the daily Testnet request cap, was reached. | Wait `Retry-After` seconds, with jitter. For the daily cap, `Retry-After` is the time until 00:00 UTC. |
+| `rate_limited` | 429 | A rate or credit-cap limit, or the daily Testnet request cap, was reached. | Wait `Retry-After` seconds, with jitter. For the daily cap, `Retry-After` is the time until 00:00 UTC. |
+| `concurrency_limited` | 429 | Activity (both networks): the organization already runs its plan's parallel queries (`max_concurrent_queries`). Not charged. | Retry after `Retry-After` (1) seconds, or run fewer reads at once across your keys. |
 | `internal_error` | 500, other 5xx | Unexpected failure. | Retry with backoff; quote `request_id` when contacting support. |
 | `not_implemented` | 501 | The feature is not available on this host. | Do not retry; use another network or feature. |
 | `busy` | 503 | Reads are saturated: the request queued and was refused. | Retry the same request after `Retry-After` (usually `2`) seconds. |
@@ -86,10 +90,30 @@ New codes may be added; treat an unknown code by its HTTP status.
 | `unavailable` | 503 | Another temporary failure (billing, rate limiter, queue). On a webhook create it can instead mean that kind of endpoint is [not enabled on this network](#webhooks-not-enabled-on-a-network) (`Retry-After: 300`). | Retry after `Retry-After` seconds, a few times at most. For the webhook "not enabled" case, stop: retrying does not help. |
 | `submission_outcome_unknown` | 503 | RPC `sendTransaction` only: the answer from the node was lost. | Poll `getTransaction`; see [RPC errors](#rpc-errors). |
 
+## Plan limits
+
+Some Mainnet Activity `402` and `429` answers come from what the plan includes
+rather than from credits. They have their own codes and cost nothing. Testnet
+has no history reach and no feature gates; its daily cap and the plan's
+parallel query cap apply.
+
+| Case | Status and code | Example message | What to do |
+| --- | --- | --- | --- |
+| Older than the plan's history reach | `402 history_out_of_plan` | `the free plan reaches 30 days of history (ledger 61234567 onwards); start at or after that ledger, or upgrade for longer history` | Start at or after the named ledger, or upgrade. A walk without `since_ledger` starts at that ledger by itself. |
+| Old transaction or pinned snapshot | `402 history_out_of_plan` | `this transaction is older than the free plan's 30 days of history; upgrade for longer history` | Upgrade to read it. |
+| Mainnet on Free without a verified card | `402 card_required` | `verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged` | Verify a card on the Billing page, or upgrade. |
+| Topic search or the feed on Mainnet Free | `402 plan_upgrade_required` | `Contract-event topic search is not included in the free plan; upgrade to Starter or higher at https://app.lumeus.dev/billing` | Upgrade to Starter or higher, or use Testnet, where every plan can use them. |
+| Webhook watched addresses over the plan's allowance | `402 plan_upgrade_required` | `plan "free" allows 10 watched addresses across all webhook endpoints on this network; 9 are in use and this change adds 2; remove addresses or upgrade at https://app.lumeus.dev/plans` | Remove addresses from an endpoint or upgrade. |
+| Webhook endpoint without any address, asset or contract | `402 plan_upgrade_required` | `an endpoint must set at least one selector: addresses (or account), asset or contract_addr; …` | Add a selector; all-event endpoints are part of Enterprise. |
+| Too many parallel queries | `429 concurrency_limited`, `Retry-After: 1` | `the starter plan runs 2 Activity queries at a time per organization and that many are already running; retry when one finishes, or upgrade for more parallel queries` | Retry after a second, or run fewer reads at once across your keys. |
+
+Each plan's limits are in [usage and limits](/guides/limits#plan-limits) and in
+`GET /v1/plans`.
+
 ## Daily Testnet cap
 
-Testnet is free up to 10,000 requests per organization per UTC day (unlimited on
-Enterprise). Past the cap, every Testnet request is refused until 00:00 UTC,
+Testnet is free up to 10,000 requests per organization per UTC day (50,000 on
+Growth, 100,000 on Business, unlimited on Enterprise). Past the cap, every Testnet request is refused until 00:00 UTC,
 and `Retry-After` counts the seconds until then. A refused request costs
 nothing and is not counted.
 

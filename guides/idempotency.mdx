@@ -36,8 +36,11 @@ to your organization, not to one API key.
 | RPC | `POST /` | No | 8 to 128 bytes, no NUL, CR or LF | See below |
 
 **Webhooks.** A retry with the original key, `If-Match` value and body returns
-the saved result, even after the subscription version has moved on. Quote
-routes, `GET` requests and replay cancellation do not read the key.
+the saved result, even after the subscription version has moved on. A change
+that alters nothing (pausing a paused endpoint, or revoking a previous signing
+key when there is none) is not saved: a retry runs it again and returns the same
+result while the version is unchanged. Quote routes, `GET` requests and replay
+cancellation do not read the key.
 
 **Assets.** A repeated `POST /snapshots` with the same key returns the existing
 job instead of starting (and charging) a new one.

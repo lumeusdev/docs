@@ -87,6 +87,12 @@ Verify the raw bytes you received: parsing and re-serializing the JSON changes
 them. Then verify the context signature the same way over the decoded context
 bytes, with the same timestamp.
 
+Pass every verifier a non-empty list of the full `whsec_` secrets (`whsec_`
+plus 64 hex characters) and drop empty entries, such as an unset rotation
+variable: anyone can sign with an empty key. The verifiers below refuse
+anything else, such as a bare string, an empty list or an empty secret, with
+`invalid_verifier_input`.
+
 <Tabs>
 <Tab title="Node.js (Express)">
 
@@ -130,7 +136,7 @@ import json
 
 from webhook_receiver import WebhookError, verify_webhook
 
-def handle(raw_body: bytes, headers, secrets):
+def handle(raw_body: bytes, headers, secrets: list[str]):  # a list, never a bare "whsec_..." string
     try:
         context = verify_webhook(raw_body, headers, secrets)["context"]
     except WebhookError as error:
@@ -151,6 +157,7 @@ if err != nil {
 	w.WriteHeader(http.StatusRequestEntityTooLarge)
 	return
 }
+// secrets: the non-empty whsec_ secrets, for example currentSecrets("") from main.go.
 ctx, ev, err := Verify(body, r.Header, secrets, time.Now())
 if err != nil {
 	w.WriteHeader(http.StatusBadRequest) // err is a short code such as invalid_webhook_signature
@@ -172,6 +179,7 @@ secret or payload.
 | `missing_delivery_context` | The context headers were removed. Lumeus always sends them |
 | `invalid_delivery_context`, `invalid_context_signature` | The context is malformed or not signed with the same key and timestamp |
 | `context_body_mismatch` | The context does not describe this body (event ID, network, body hash or lane) |
+| `invalid_verifier_input` | Your code passed bad input: the secrets are not a non-empty list of full `whsec_` secrets, or the body is not raw bytes. Fix the configuration; no delivery can pass |
 
 ## Delivery context
 

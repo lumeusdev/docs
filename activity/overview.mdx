@@ -110,17 +110,21 @@ walk. Trimmed to one record:
 
 | Route | Returns | Default order | Max `limit` | Ledger window | Credit weight |
 | --- | --- | --- | --- | --- | --- |
-| `/accounts/{id}/activity` | Token movements and fees of an account | `desc` | 1000 | Optional | 1 |
-| `/accounts/{id}/contract-events` | [Contract events](/activity/contract-events) that name the address in topic 1, 2 or 3 | `desc` | 1000 | Optional | 1 |
-| `/contracts/{id}/activity?topic1={address}` | One contract's events that name the address in that topic (also `topic2`, `topic3`) | `desc` | 1000 | Optional | 1 |
-| `/contracts/{id}/activity` | Every event of a contract | `desc` | 200 | **Required** | 5 |
-| `/assets/{asset}/activity` | Every movement of an asset | `desc` | 200 | **Required** | 5 |
-| `/activity` | The network feed: every event | `desc` | 200 | **Required** | 10 |
-| `/transactions/{hash}/activity` | The events of one transaction | `asc` | 200 | Optional | 1 |
-| `/transactions/{hash}` | The transaction header (not paged) | | | | 1 |
+| `/accounts/{id}/activity` | Token movements and fees of an account | `desc` | 1000 | Optional | 10 |
+| `/accounts/{id}/contract-events` | [Contract events](/activity/contract-events) that name the address in topic 1, 2 or 3 | `desc` | 1000 | Optional | 25 |
+| `/contracts/{id}/activity?topic1={address}` | One contract's events that name the address in that topic (also `topic2`, `topic3`) | `desc` | 1000 | Optional | 25 |
+| `/contracts/{id}/activity` | Every event of a contract | `desc` | 200 | **Required** | 25 |
+| `/assets/{asset}/activity` | Every movement of an asset | `desc` | 200 | **Required** | 25 |
+| `/activity` | The network feed: every event | `desc` | 200 | **Required** | 50 |
+| `/transactions/{hash}/activity` | The events of one transaction | `asc` | 200 | Optional | 10 |
+| `/transactions/{hash}` | The transaction header (not paged) | | | | 10 |
 
 **Required** means the request needs `since_ledger` or a `cursor`; without one
-it returns `400`. For example, asset activity from a recent ledger:
+it returns `400`. Max `limit` is for paid plans; Free allows 200 on account
+activity and the topic routes and 100 elsewhere. On Mainnet, the topic routes
+and `/activity` are included from Starter, and every route reads as far back as
+the plan's history reach (Free 30 days, Starter one year, Growth, Business and
+Enterprise the full history). Testnet has neither limit. See [plan limits](/guides/limits#plan-limits). For example, asset activity from a recent ledger:
 
 ```bash
 curl --fail-with-body -G "$ACTIVITY_URL/assets/$ASSET/activity" \
@@ -195,7 +199,7 @@ curl --fail-with-body "$ACTIVITY_URL/transactions/$TX_HASH" \
 ```
 
 An unknown hash returns `404` with code `not_found` on both transaction routes.
-The lookup searched real history, so it costs the route's minimum credit.
+The lookup searched real history, so on Mainnet it costs 50 credits.
 
 ## Credits
 
@@ -204,8 +208,8 @@ organization's daily Testnet cap of 10,000 requests, which resets at 00:00 UTC.
 
 On Mainnet, a page costs its route weight for every started 100 records (an
 empty page counts as one block), or one credit per started 64 KiB of response
-if that is more. A 1000-record account page costs 10 credits; a 200-record feed
-page costs 20. Errors cost nothing, except the unknown-hash `404` above. See
+if that is more. A 1000-record account page costs 100 credits; a 200-record feed
+page costs 100. Errors cost nothing, except the unknown-hash `404` above. See
 [credits](/guides/limits#credits) and [rate limits](/guides/rate-limits).
 
 ## Errors
@@ -213,7 +217,7 @@ page costs 20. Errors cost nothing, except the unknown-hash `404` above. See
 | Status | `code` | What to do |
 | --- | --- | --- |
 | 400 | `invalid_request` | Fix the parameter named in `error`. |
-| 402 | `payment_required` | Mainnet on the Free plan: the monthly credits are used up. Upgrade, or wait for the next period. |
+| 402 | `payment_required` | Mainnet: the plan's monthly credits are used up. [Upgrade](https://app.lumeus.dev/plans), or wait for the next period. |
 | 404 | `not_found` | Unknown transaction hash or route. |
 | 409 | `generation_changed` | The pinned snapshot belongs to an earlier generation (a Testnet reset). Start a new walk. |
 | 429 | `rate_limited` | Over the per-minute rate: wait `Retry-After` seconds. Over the daily Testnet cap, `Retry-After` counts down to 00:00 UTC. |

@@ -116,7 +116,7 @@ plain contract activity and still requires `since_ledger` or a `cursor`.
 | `topic1`, `topic2`, `topic3` | `/contracts/{id}/activity` | The address at that topic. Send exactly one per request. |
 | `order`, `limit`, `cursor`, `since_ledger`, `until_ledger`, `generation`, `snapshot_ledger` | both | As on every [Activity route](/activity/overview#query-parameters). |
 
-Both routes default to `desc`, accept `limit` up to **1000** (default 10) and
+Both routes default to `desc`, accept `limit` up to **1000** (200 on Free; default 10) and
 return the standard [snapshot-bound page](/activity/pagination). Each record is
 the unchanged [event body](/activity/events) with `paging_token` and
 `rpc_event_id`. These return `400`: two `topicN` parameters, a `position` other
@@ -125,8 +125,10 @@ than 1 to 3, `name` on contract activity without a `topicN`, and `direction` or
 
 ## Credits
 
-On Mainnet both routes cost 1 credit per started 100 records, like account
-activity, so a full 1000-record page costs 10 credits. Testnet requests cost 0
+On Mainnet both routes cost 25 credits per started 100 records (the `topic`
+class), so a full 1000-record page costs 250 credits, and they are included from
+Starter: on Free they return `402 plan_upgrade_required`. Pages older than 90 days
+cost 3 times, at least 30 credits. On Testnet every plan can use them. Testnet requests cost 0
 credits and count toward the daily Testnet cap of 10,000 requests. See
 [credits](/guides/limits#credits).
 

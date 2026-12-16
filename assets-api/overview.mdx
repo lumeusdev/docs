@@ -101,19 +101,19 @@ Credits apply on Mainnet; on Testnet every route below costs 0.
 
 | Route | Returns | Credits |
 | --- | --- | --- |
-| `GET /accounts/{address}/holdings` | Every balance of an address ([holdings](/assets-api/holdings)) | 1 per 100 rows |
-| `GET /accounts/{address}/claimable-balances` | Claimable balances ([account state](/assets-api/account-state)) | 1 per 100 rows |
-| `GET /accounts/{address}/offers` | Open DEX offers | 1 per 100 rows |
-| `GET /accounts/{address}/allowances` | Token allowances | 1 per 100 rows |
-| `GET /assets` | Registry search ([registry](/assets-api/registry)) | 1 per 100 rows |
-| `GET /assets/{asset}` | One registry record | 1 |
-| `GET /assets/{asset}/holders` | Ranked holders ([holders](/assets-api/holders)) | 5 per 100 rows |
-| `GET /assets/{asset}/holders/{address}` | One holder and its rank | 2 |
-| Holdings or holders with `as_of_ledger` | State at a past ledger ([snapshots](/assets-api/snapshots)) | 5 per 100 rows |
-| `POST /snapshots` | A job for any past ledger | 50 per completed job |
+| `GET /accounts/{address}/holdings` | Every balance of an address ([holdings](/assets-api/holdings)) | 5 per 100 rows |
+| `GET /accounts/{address}/claimable-balances` | Claimable balances ([account state](/assets-api/account-state)) | 5 per 100 rows |
+| `GET /accounts/{address}/offers` | Open DEX offers | 5 per 100 rows |
+| `GET /accounts/{address}/allowances` | Token allowances | 5 per 100 rows |
+| `GET /assets` | Registry search ([registry](/assets-api/registry)) | 5 per 100 rows |
+| `GET /assets/{asset}` | One registry record | 5 |
+| `GET /assets/{asset}/holders` | Ranked holders ([holders](/assets-api/holders)) | 25 per 100 rows |
+| `GET /assets/{asset}/holders/{address}` | One holder and its rank | 10 |
+| Holdings or holders with `as_of_ledger` | State at a past ledger ([snapshots](/assets-api/snapshots)) | 25 per 100 rows |
+| `POST /snapshots` | A job for any past ledger | 250 per completed job |
 
-Example: on Mainnet a holders page of 100 records costs 5 credits, and a full
-page of 200 costs 10. The full formula is in [limits and credits](/guides/limits#assets-api).
+Example: on Mainnet a holders page of 100 records costs 25 credits, and a full
+page of 200 costs 50. The full formula is in [limits and credits](/guides/limits#assets-api).
 
 ## Identifiers
 

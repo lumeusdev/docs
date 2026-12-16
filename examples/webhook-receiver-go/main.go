@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,7 +34,10 @@ const (
 	toleranceSeconds = 300
 )
 
-var signature = regexp.MustCompile(`^t=([0-9]{1,12}),v1=([a-fA-F0-9]{64})$`)
+var (
+	signature    = regexp.MustCompile(`^t=([0-9]{1,12}),v1=([a-fA-F0-9]{64})$`)
+	secretFormat = regexp.MustCompile(`^whsec_[0-9a-f]{64}$`) // the format Lumeus issues
+)
 
 // Context is the signed delivery context (X-Webhook-Delivery-Context).
 type Context struct {
@@ -80,10 +84,17 @@ func check(header string, payload []byte, secrets []string, now time.Time) strin
 }
 
 // Verify checks the body signature, timestamp and signed delivery context.
-// Error messages are short codes that are safe to log.
+// secrets holds the subscription's full whsec_ secrets ("whsec_" plus 64 hex
+// characters; both during a key rotation). Anything else, such as an empty list
+// or an empty secret, returns invalid_verifier_input: an empty or guessable key
+// would let anyone sign a delivery. Error messages are short codes that are
+// safe to log.
 func Verify(body []byte, h http.Header, secrets []string, now time.Time) (Context, Event, error) {
 	var ctx Context
 	var ev Event
+	if len(secrets) == 0 || slices.ContainsFunc(secrets, func(s string) bool { return !secretFormat.MatchString(s) }) {
+		return ctx, ev, errors.New("invalid_verifier_input")
+	}
 	ts := check(h.Get("X-Webhook-Signature"), body, secrets, now)
 	if ts == "" {
 		ts = check(h.Get("X-Webhook-Next-Signature"), body, secrets, now)

@@ -149,7 +149,7 @@ A SAC contract ID resolves to its classic record and echoes what you asked for:
 | `asset`, `asset_type` | Canonical asset ID and its type (`native`, `credit_alphanum4`, `credit_alphanum12`, `contract`, `pool_share`) |
 | `kind` | `native` (XLM), `classic` (`CODE:ISSUER`, with its SAC when deployed), `sep41` (custom contract token) or `pool_share` |
 | `code`, `issuer`, `contract_id` | Identity. `contract_id` is the SAC of a classic asset, or the token contract |
-| `name`, `symbol`, `decimals` | Metadata. Classic assets and pool shares always have 7 decimals |
+| `name`, `symbol`, `decimals` | Metadata. Classic assets and pool shares always have 7 decimals. Each field is `null` when the contract's value can't be read; see [unreadable metadata](#unreadable-metadata) |
 | `metadata_source` | Where `name`, `symbol` and `decimals` came from, such as `protocol` (XLM) or `instance_storage` (contract storage); `null` when no metadata was read |
 | `layout` | Contract storage layout: `sac`, `balance_i128` (recognized), `unknown`, or `ledger_entry` for pool shares; `null` without a contract |
 | `verified` | Balances are read from ledger entries or a recognized layout |
@@ -163,6 +163,21 @@ A SAC contract ID resolves to its classic record and echoes what you asked for:
 | `requested_as` | Present when you named the token by another ID, such as its SAC |
 | `flags` | Labels; see [flags](#flags) |
 
+## Unreadable metadata
+
+Lumeus reads `name`, `symbol` and `decimals` of a custom token from its
+contract storage and checks each field on its own. A field is `null` when
+the contract stores no usable value for it: a missing or wrongly typed
+field, text that isn't valid UTF-8 or contains a NUL character, a symbol over
+64 bytes, a name over 256 bytes, or more than 38 decimals (no token amount
+has more digits). The other fields are still returned, and the token carries
+the `unreadable_metadata` flag. An empty name or symbol is returned as `""`.
+
+When `decimals` is `null`, Lumeus never guesses a scale: `supply`, balances
+and other amounts for that token are in raw units, equal to their `_raw`
+fields. Show such amounts as raw units (or hide them) rather than applying a
+default of 7.
+
 ## Flags
 
 | Flag | Meaning |
@@ -170,7 +185,7 @@ A SAC contract ID resolves to its classic record and echoes what you asked for:
 | `impersonation_risk` | The code, name or symbol imitates a well-known asset from another issuer |
 | `likely_spam` | The token matches spam heuristics |
 | `unverified_token` | A SEP-41 token whose storage layout is not verified |
-| `unreadable_metadata` | The contract's metadata could not be read |
+| `unreadable_metadata` | Some or all of the contract's metadata could not be read; the unreadable fields are `null` |
 | `auth_required`, `auth_revocable`, `auth_immutable`, `auth_clawback_enabled` | Classic issuer account flags (`0x1`, `0x2`, `0x4`, `0x8`); cleared when the issuer account is deleted |
 
 <Warning>
@@ -213,7 +228,7 @@ asset. Supply of a custom token is `derived` from its decoded storage.
 
 ## Credits and errors
 
-On Mainnet, search costs 1 credit per started 100 records and one token costs 1;
+On Mainnet, search costs 5 credits per started 100 records and one token costs 5;
 Testnet requests are free (they count toward the daily Testnet cap of 10,000).
 Both routes are allowed for [publishable keys](/guides/browser-keys).
 

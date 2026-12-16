@@ -3,7 +3,7 @@
   "info": {
     "title": "Lumeus Activity API",
     "version": "2026-09-15",
-    "description": "Lumeus Activity API on Stellar. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Scale plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet is free: Testnet requests cost no credits and are never billed. Each organization can make 10,000 Testnet requests a day across Activity, Assets and RPC (unlimited on Enterprise); the count resets at 00:00 UTC, and a request over it answers 429 rate_limited with Retry-After set to the seconds until then. Mainnet requests draw from the plan's monthly credits. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer <key>`. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it (the other network answers 401). Publishable `lum_pub_…` keys call the GET data routes only, from an allowed browser origin. Webhook keys (`whk_…`) are not accepted here.\n- **Headers.** Every response except `GET /readyz` carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON with a machine-readable code (see [errors](/guides/errors)). A path with an empty, `.` or `..` segment answers 400 invalid_request, a trailing slash answers 404 not_found, and a method the path does not accept answers 405 with an Allow header.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Operation-Id, X-Lumeus-Idempotency and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
+    "description": "Lumeus Activity API on Stellar. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Business plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet is free: Testnet requests cost no credits and are never billed. Each organization can make 10,000 Testnet requests a day across Activity, Assets and RPC (unlimited on Enterprise); the count resets at 00:00 UTC, and a request over it answers 429 rate_limited with Retry-After set to the seconds until then. Mainnet requests draw from the plan's monthly credits. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer <key>`. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it (the other network answers 401). Publishable `lum_pub_…` keys call the GET data routes only, from an allowed browser origin. Webhook keys (`whk_…`) are not accepted here.\n- **Headers.** Every response except `GET /readyz` carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON with a machine-readable code (see [errors](/guides/errors)). A path with an empty, `.` or `..` segment answers 400 invalid_request, a trailing slash answers 404 not_found, and a method the path does not accept answers 405 with an Allow header.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Operation-Id, X-Lumeus-Idempotency and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
     "license": {
       "name": "Lumeus API contract"
     }
@@ -46,7 +46,7 @@
     },
     {
       "name": "Billing",
-      "description": "The public plan catalog, plan subscriptions through Stripe Checkout, the billing portal and payment status."
+      "description": "The public plan catalog, plan subscriptions through Stripe Checkout, plan changes, the billing portal and payment status."
     },
     {
       "name": "Retired",
@@ -105,7 +105,7 @@
               "default": 10,
               "example": 10
             },
-            "description": "Records per page. Larger values are clamped to max_page_size from `GET /v1/plans` (200), or account_max_page_size (1000) on account activity and both topic routes; the page reports the effective value as limit."
+            "description": "Records per page. Larger values are clamped to the plan's max_page_size from `GET /v1/plans` (Free 100, paid plans 200), or account_max_page_size (Free 200, paid plans 1000) on account activity and both topic routes; the page reports the effective value as limit."
           },
           {
             "name": "cursor",
@@ -351,7 +351,7 @@
           "Queries"
         ],
         "summary": "Read asset activity",
-        "description": "Returns the token movements of one asset, newest first. Send `since_ledger` or a `cursor`.\n\n- No maximum range width. A page can hold fewer records than `limit`, or none, while `range_complete` is false (each page scans for about 8 seconds and stops at 16 MiB): follow `_links.next.href` until `range_complete` is true ([pagination](/activity/pagination)).\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Returns the token movements of one asset, newest first. Send `since_ledger` or a `cursor`.\n\n- No maximum range width. A page can hold fewer records than `limit`, or none, while `range_complete` is false (each page scans for about 8 seconds and stops at 16 MiB): follow `_links.next.href` until `range_complete` is true ([pagination](/activity/pagination)).\n- History reach (Mainnet): Free reads the last 30 days, Starter the last year, Growth and Enterprise the full history (`history_reach_days` in `GET /v1/plans`). Without since_ledger or a cursor the read stops at the plan's floor; an older since_ledger, cursor or snapshot answers 402 history_out_of_plan. Testnet has no history reach. On Mainnet a page whose oldest returned (or, when empty, scanned) ledger is more than 90 days old costs 3× its credits, at least 10 (an empty account-activity page is exempt).\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "asset",
@@ -389,7 +389,7 @@
               "default": 10,
               "example": 10
             },
-            "description": "Records per page. Larger values are clamped to max_page_size from `GET /v1/plans` (200), or account_max_page_size (1000) on account activity and both topic routes; the page reports the effective value as limit."
+            "description": "Records per page. Larger values are clamped to the plan's max_page_size from `GET /v1/plans` (Free 100, paid plans 200), or account_max_page_size (Free 200, paid plans 1000) on account activity and both topic routes; the page reports the effective value as limit."
           },
           {
             "name": "cursor",
@@ -608,7 +608,7 @@
           "Queries"
         ],
         "summary": "Read contract activity",
-        "description": "Returns the activity of one contract, newest first: the token movements it makes and the contract events it emits. Send `since_ledger` (the deployment ledger works) or a `cursor`.\n\n- No maximum range width. A page can hold fewer records than `limit`, or none, while `range_complete` is false (each page scans for about 8 seconds and stops at 16 MiB): follow `_links.next.href` until `range_complete` is true ([pagination](/activity/pagination)).\n- `topic1`, `topic2` or `topic3` switches to contract-event topic search: this contract's events naming that address at that topic position, with no ledger range needed, credit weight 1 and up to 1000 records a page (see the parameters).\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Returns the activity of one contract, newest first: the token movements it makes and the contract events it emits. Send `since_ledger` (the deployment ledger works) or a `cursor`.\n\n- No maximum range width. A page can hold fewer records than `limit`, or none, while `range_complete` is false (each page scans for about 8 seconds and stops at 16 MiB): follow `_links.next.href` until `range_complete` is true ([pagination](/activity/pagination)).\n- History reach (Mainnet): Free reads the last 30 days, Starter the last year, Growth and Enterprise the full history (`history_reach_days` in `GET /v1/plans`). Without since_ledger or a cursor the read stops at the plan's floor; an older since_ledger, cursor or snapshot answers 402 history_out_of_plan. Testnet has no history reach. On Mainnet a page whose oldest returned (or, when empty, scanned) ledger is more than 90 days old costs 3× its credits, at least 10 (an empty account-activity page is exempt).\n- `topic1`, `topic2` or `topic3` switches to contract-event topic search: this contract's events naming that address at that topic position, with no ledger range needed, 25 credits per started 100 records on Mainnet and up to 1000 records a page (see the parameters). On Mainnet topic search is included from Starter (Free answers 402 plan_upgrade_required); on Testnet every plan can use it.\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "id",
@@ -630,7 +630,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Switches the request to topic search: only this contract's contract events whose topic 1 is this address. No ledger range is needed (since_ledger and until_ledger still narrow it), the request costs credit weight 1 (account class) instead of 5, and pages hold up to 1000 records. At most one topicN per request. Stellar address: a G account, M muxed account, C contract, B claimable balance or L liquidity pool StrKey. It must be checksum-valid."
+            "description": "Switches the request to topic search: only this contract's contract events whose topic 1 is this address. No ledger range is needed (since_ledger and until_ledger still narrow it), the request costs 25 credits per started 100 records (topic class), and pages hold up to 1000 records. On Mainnet topic search is included from Starter (Free answers 402 plan_upgrade_required); on Testnet every plan can use it. At most one topicN per request. Stellar address: a G account, M muxed account, C contract, B claimable balance or L liquidity pool StrKey. It must be checksum-valid."
           },
           {
             "name": "topic2",
@@ -639,7 +639,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Switches the request to topic search: only this contract's contract events whose topic 2 is this address. No ledger range is needed (since_ledger and until_ledger still narrow it), the request costs credit weight 1 (account class) instead of 5, and pages hold up to 1000 records. At most one topicN per request. Stellar address: a G account, M muxed account, C contract, B claimable balance or L liquidity pool StrKey. It must be checksum-valid."
+            "description": "Switches the request to topic search: only this contract's contract events whose topic 2 is this address. No ledger range is needed (since_ledger and until_ledger still narrow it), the request costs 25 credits per started 100 records (topic class), and pages hold up to 1000 records. On Mainnet topic search is included from Starter (Free answers 402 plan_upgrade_required); on Testnet every plan can use it. At most one topicN per request. Stellar address: a G account, M muxed account, C contract, B claimable balance or L liquidity pool StrKey. It must be checksum-valid."
           },
           {
             "name": "topic3",
@@ -648,7 +648,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Switches the request to topic search: only this contract's contract events whose topic 3 is this address. No ledger range is needed (since_ledger and until_ledger still narrow it), the request costs credit weight 1 (account class) instead of 5, and pages hold up to 1000 records. At most one topicN per request. Stellar address: a G account, M muxed account, C contract, B claimable balance or L liquidity pool StrKey. It must be checksum-valid."
+            "description": "Switches the request to topic search: only this contract's contract events whose topic 3 is this address. No ledger range is needed (since_ledger and until_ledger still narrow it), the request costs 25 credits per started 100 records (topic class), and pages hold up to 1000 records. On Mainnet topic search is included from Starter (Free answers 402 plan_upgrade_required); on Testnet every plan can use it. At most one topicN per request. Stellar address: a G account, M muxed account, C contract, B claimable balance or L liquidity pool StrKey. It must be checksum-valid."
           },
           {
             "name": "name",
@@ -685,7 +685,7 @@
               "default": 10,
               "example": 10
             },
-            "description": "Records per page. Larger values are clamped to max_page_size from `GET /v1/plans` (200), or account_max_page_size (1000) on account activity and both topic routes; the page reports the effective value as limit."
+            "description": "Records per page. Larger values are clamped to the plan's max_page_size from `GET /v1/plans` (Free 100, paid plans 200), or account_max_page_size (Free 200, paid plans 1000) on account activity and both topic routes; the page reports the effective value as limit."
           },
           {
             "name": "cursor",
@@ -856,7 +856,7 @@
             "$ref": "#/components/responses/HTTP401"
           },
           "402": {
-            "$ref": "#/components/responses/HTTP402"
+            "$ref": "#/components/responses/HTTP402_2"
           },
           "403": {
             "$ref": "#/components/responses/HTTP403"
@@ -942,7 +942,7 @@
               "default": 10,
               "example": 10
             },
-            "description": "Records per page. Larger values are clamped to max_page_size from `GET /v1/plans` (200), or account_max_page_size (1000) on account activity and both topic routes; the page reports the effective value as limit."
+            "description": "Records per page. Larger values are clamped to the plan's max_page_size from `GET /v1/plans` (Free 100, paid plans 200), or account_max_page_size (Free 200, paid plans 1000) on account activity and both topic routes; the page reports the effective value as limit."
           },
           {
             "name": "cursor",
@@ -1111,7 +1111,7 @@
             "$ref": "#/components/responses/HTTP401"
           },
           "402": {
-            "$ref": "#/components/responses/HTTP402"
+            "$ref": "#/components/responses/HTTP402_3"
           },
           "403": {
             "$ref": "#/components/responses/HTTP403"
@@ -1158,7 +1158,7 @@
           "Queries"
         ],
         "summary": "Read the activity feed",
-        "description": "Returns the decoded activity of the whole network, newest first. Send `since_ledger` or a `cursor`. This is decoded activity, not a complete Horizon operations API.\n\n- No maximum range width. A page can hold fewer records than `limit`, or none, while `range_complete` is false (each page scans for about 8 seconds and stops at 16 MiB): follow `_links.next.href` until `range_complete` is true ([pagination](/activity/pagination)).\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Returns the decoded activity of the whole network, newest first. Send `since_ledger` or a `cursor`. This is decoded activity, not a complete Horizon operations API.\n\n- No maximum range width. A page can hold fewer records than `limit`, or none, while `range_complete` is false (each page scans for about 8 seconds and stops at 16 MiB): follow `_links.next.href` until `range_complete` is true ([pagination](/activity/pagination)).\n- History reach (Mainnet): Free reads the last 30 days, Starter the last year, Growth and Enterprise the full history (`history_reach_days` in `GET /v1/plans`). Without since_ledger or a cursor the read stops at the plan's floor; an older since_ledger, cursor or snapshot answers 402 history_out_of_plan. Testnet has no history reach. On Mainnet a page whose oldest returned (or, when empty, scanned) ledger is more than 90 days old costs 3× its credits, at least 10 (an empty account-activity page is exempt).\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "order",
@@ -1184,7 +1184,7 @@
               "default": 10,
               "example": 10
             },
-            "description": "Records per page. Larger values are clamped to max_page_size from `GET /v1/plans` (200), or account_max_page_size (1000) on account activity and both topic routes; the page reports the effective value as limit."
+            "description": "Records per page. Larger values are clamped to the plan's max_page_size from `GET /v1/plans` (Free 100, paid plans 200), or account_max_page_size (Free 200, paid plans 1000) on account activity and both topic routes; the page reports the effective value as limit."
           },
           {
             "name": "cursor",
@@ -1386,7 +1386,7 @@
             "$ref": "#/components/responses/HTTP401"
           },
           "402": {
-            "$ref": "#/components/responses/HTTP402"
+            "$ref": "#/components/responses/HTTP402_4"
           },
           "403": {
             "$ref": "#/components/responses/HTTP403"
@@ -1504,7 +1504,7 @@
               "default": 10,
               "example": 10
             },
-            "description": "Records per page. Larger values are clamped to max_page_size from `GET /v1/plans` (200), or account_max_page_size (1000) on account activity and both topic routes; the page reports the effective value as limit."
+            "description": "Records per page. Larger values are clamped to the plan's max_page_size from `GET /v1/plans` (Free 100, paid plans 200), or account_max_page_size (Free 200, paid plans 1000) on account activity and both topic routes; the page reports the effective value as limit."
           },
           {
             "name": "cursor",
@@ -1697,7 +1697,7 @@
             "$ref": "#/components/responses/HTTP401"
           },
           "402": {
-            "$ref": "#/components/responses/HTTP402"
+            "$ref": "#/components/responses/HTTP402_2"
           },
           "403": {
             "$ref": "#/components/responses/HTTP403"
@@ -1858,7 +1858,7 @@
             "$ref": "#/components/responses/HTTP401"
           },
           "402": {
-            "$ref": "#/components/responses/HTTP402"
+            "$ref": "#/components/responses/HTTP402_3"
           },
           "403": {
             "$ref": "#/components/responses/HTTP403"
@@ -2211,6 +2211,7 @@
                     "testnet": "https://api-testnet.lumeus.dev"
                   },
                   "billing_enabled": false,
+                  "self_serve_billing": false,
                   "billing_linked": false,
                   "key_used": true,
                   "monthly_credits_used": 54269,
@@ -3373,7 +3374,7 @@
           "Usage"
         ],
         "summary": "List API key requests",
-        "description": "Returns the requests made with this workspace's API keys during the last 24 hours, newest first: route template or JSON-RPC method, status, duration and request ID. Query strings, bodies and addresses are never stored. Signed-in dashboard calls are not included. Recording is best effort and can drop rows under overload. Served by the Activity host for all products. Read-only and publishable keys get 403.",
+        "description": "Returns the requests made with this workspace's API keys during the last 30 days, newest first: route template or JSON-RPC method, the full request target (path and query string, or JSON-RPC params), client IP, status, duration and request ID. Request bodies other than JSON-RPC params are not stored. Signed-in dashboard calls are not included. Recording is best effort and can drop rows under overload. Served by the Activity host for all products. Read-only and publishable keys get 403.",
         "parameters": [
           {
             "name": "network",
@@ -3476,7 +3477,7 @@
                     },
                     "retention_hours": {
                       "type": "integer",
-                      "description": "How long rows are kept (24)."
+                      "description": "How long rows are kept (720, 30 days)."
                     }
                   },
                   "required": [
@@ -4026,7 +4027,7 @@
           "Billing"
         ],
         "summary": "Get the plan catalog",
-        "description": "Returns the current public plan catalog: prices, included (Mainnet) credits, the daily free Testnet request cap, rate limits, page sizes, RPC method credits, webhook endpoint caps and the credit weight of every route class. No authentication. catalog_state is self_serve when plans with subscribable true can be bought through `POST /billing/checkout` on this host, else legacy_reference (prices for reference only). Mainnet and Testnet report their own state.",
+        "description": "Returns the current public plan catalog: prices, included (Mainnet) credits, history reach, page sizes, parallel Activity queries, advanced queries (contract-event topic search and the `/activity` feed), rate limits, webhook limits (endpoints, watched addresses, Mainnet and all-events endpoints), the daily free Testnet request cap, RPC method credits, the old-history surcharge and the credit weight of every route class. No authentication. catalog_state is self_serve when plans with subscribable true can be bought through `POST /billing/checkout` on this host, else legacy_reference (prices for reference only). Mainnet and Testnet report their own state.",
         "security": [],
         "responses": {
           "200": {
@@ -4042,30 +4043,34 @@
                         "type": "object",
                         "properties": {
                           "name": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "free, starter, growth, business or enterprise. A workspace still on the retired scale plan is served as growth."
                           },
                           "monthly_fee_cents": {
                             "type": "integer"
                           },
                           "included_credits": {
-                            "type": "integer"
+                            "type": "integer",
+                            "description": "Mainnet credits per billing period; 0 means unlimited (Enterprise)."
                           },
                           "rate_per_minute": {
                             "type": "integer"
                           },
                           "max_page_size": {
                             "type": "integer",
-                            "description": "Page size ceiling for every Activity collection except account activity."
+                            "description": "Page size ceiling for every Activity collection except account activity and the topic routes (Free 100, paid plans 200)."
                           },
                           "account_max_page_size": {
                             "type": "integer",
-                            "description": "Page size ceiling for `/accounts/{id}/activity`."
+                            "description": "Page size ceiling for `/accounts/{id}/activity` and the topic routes (Free 200, paid plans 1000)."
                           },
                           "deep_history": {
-                            "type": "boolean"
+                            "type": "boolean",
+                            "description": "True when the plan reads the full history (history_reach_days 0)."
                           },
                           "hard_cap": {
-                            "type": "boolean"
+                            "type": "boolean",
+                            "description": "True when Mainnet requests stop at included_credits (402 payment_required). True on every plan except Enterprise (unlimited)."
                           },
                           "subscribable": {
                             "type": "boolean",
@@ -4092,7 +4097,7 @@
                           },
                           "max_webhook_endpoints": {
                             "type": "integer",
-                            "description": "0 means unlimited."
+                            "description": "Webhook endpoints per network; 0 means unlimited (Enterprise)."
                           },
                           "free_testnet_webhooks": {
                             "type": "integer",
@@ -4108,8 +4113,60 @@
                           },
                           "testnet_daily_requests": {
                             "type": "integer",
-                            "description": "Testnet requests per organization per UTC day (10000); null on Enterprise (unlimited).",
+                            "description": "Testnet requests per organization per UTC day (10000 on Free and Starter, 50000 on Growth, 100000 on Business); null on Enterprise (unlimited).",
                             "nullable": true
+                          },
+                          "history_reach_days": {
+                            "type": "integer",
+                            "description": "How far back Mainnet Activity reads may go, in days behind the tip (Free 30, Starter 365); 0 means the full history from ledger 3. Older ranges answer 402 history_out_of_plan. Testnet has no history reach."
+                          },
+                          "history_reach_ledgers": {
+                            "type": "integer",
+                            "description": "history_reach_days in ledgers (17280 a day); 0 means the full history."
+                          },
+                          "max_concurrent_queries": {
+                            "type": "integer",
+                            "description": "Activity reads one organization can run at the same time on each network (Mainnet and Testnet alike). A further read answers 429 concurrency_limited with Retry-After 1 and is not charged."
+                          },
+                          "mainnet_card_required": {
+                            "type": "boolean",
+                            "description": "True when a workspace on this plan uses Mainnet only after it verifies a card (`POST /billing/card`; never charged). True on Free."
+                          },
+                          "advanced_queries": {
+                            "type": "boolean",
+                            "description": "True when contract-event topic search and the `/activity` feed are included on Mainnet; without it they answer 402 plan_upgrade_required there. On Testnet every plan can use them."
+                          },
+                          "max_watched_addresses": {
+                            "type": "integer",
+                            "description": "Watched addresses across all webhook endpoints of the organization on one network; 0 means unlimited."
+                          },
+                          "max_watched_addresses_per_endpoint": {
+                            "type": "integer",
+                            "description": "Watched addresses on one webhook endpoint (1000 on every plan)."
+                          },
+                          "mainnet_webhooks": {
+                            "type": "boolean",
+                            "description": "True when the plan can create Mainnet webhook endpoints. Free has one Testnet endpoint."
+                          },
+                          "unfiltered_webhooks": {
+                            "type": "boolean",
+                            "description": "True when an endpoint may omit every filter and receive all events on the network (Enterprise)."
+                          },
+                          "old_history_days": {
+                            "type": "integer",
+                            "description": "Age in days behind the tip from which a Mainnet Activity page counts as old history (90)."
+                          },
+                          "old_history_multiplier": {
+                            "type": "integer",
+                            "description": "Credit multiplier of a Mainnet Activity page whose oldest returned (or, on an empty page, scanned) ledger is old history (3)."
+                          },
+                          "old_history_min_credits": {
+                            "type": "integer",
+                            "description": "Minimum credits of an old-history page (30)."
+                          },
+                          "webhook_delivery_credits": {
+                            "type": "integer",
+                            "description": "Credits per delivered Mainnet webhook event (5). Retries are free; replays are billed as new deliveries."
                           }
                         },
                         "required": [
@@ -4147,34 +4204,35 @@
                 },
                 "example": {
                   "catalog_state": "legacy_reference",
-                  "credit_formula": "credits = max(base_weight × ceil(rows / 100), ceil(response_bytes / 64 KiB)), minimum 1 block",
+                  "credit_formula": "credits = max(base_weight × ceil(rows / 100), ceil(response_bytes / 64 KiB)), minimum 1 block; a Mainnet Activity page older than 90 days costs 3× (minimum 30); on hard-capped plans (Free) a request never costs more than the credits reserved for it before the read",
                   "credit_weights": {
-                    "account": 1,
-                    "activity": 10,
-                    "asset": 5,
-                    "assets-account": 1,
-                    "assets-history": 5,
-                    "assets-holder": 2,
-                    "assets-holders": 5,
-                    "assets-holdings": 1,
-                    "assets-registry": 1,
-                    "assets-snapshot": 50,
-                    "contract": 5,
+                    "account": 10,
+                    "activity": 50,
+                    "asset": 25,
+                    "assets-account": 5,
+                    "assets-history": 25,
+                    "assets-holder": 10,
+                    "assets-holders": 25,
+                    "assets-holdings": 5,
+                    "assets-registry": 5,
+                    "assets-snapshot": 250,
+                    "contract": 25,
                     "rpc": 1,
-                    "transaction": 1,
-                    "tx-activity": 1,
-                    "webhooks": 1
+                    "topic": 25,
+                    "transaction": 10,
+                    "tx-activity": 10,
+                    "webhooks": 5
                   },
                   "funded_purchases_enabled": false,
                   "plans": [
                     {
                       "name": "free",
                       "monthly_fee_cents": 0,
-                      "included_credits": 250000,
+                      "included_credits": 100000,
                       "rate_per_minute": 60,
-                      "max_page_size": 200,
-                      "account_max_page_size": 1000,
-                      "deep_history": true,
+                      "max_page_size": 100,
+                      "account_max_page_size": 200,
+                      "deep_history": false,
                       "hard_cap": true,
                       "subscribable": false,
                       "custom": false,
@@ -4198,17 +4256,29 @@
                       "max_webhook_endpoints": 1,
                       "free_testnet_webhooks": 1,
                       "free_testnet_daily_deliveries": 1000,
+                      "max_watched_addresses": 10,
+                      "max_watched_addresses_per_endpoint": 1000,
+                      "unfiltered_webhooks": false,
                       "testnet_free": true,
-                      "testnet_daily_requests": 10000
+                      "testnet_daily_requests": 10000,
+                      "history_reach_days": 30,
+                      "history_reach_ledgers": 518400,
+                      "max_concurrent_queries": 1,
+                      "advanced_queries": false,
+                      "mainnet_webhooks": false,
+                      "old_history_multiplier": 3,
+                      "old_history_min_credits": 30,
+                      "old_history_days": 90,
+                      "webhook_delivery_credits": 5
                     },
                     {
                       "name": "starter",
-                      "monthly_fee_cents": 2900,
-                      "included_credits": 3000000,
+                      "monthly_fee_cents": 9900,
+                      "included_credits": 1000000,
                       "rate_per_minute": 600,
                       "max_page_size": 200,
                       "account_max_page_size": 1000,
-                      "deep_history": true,
+                      "deep_history": false,
                       "hard_cap": true,
                       "subscribable": false,
                       "custom": false,
@@ -4229,17 +4299,29 @@
                         "simulateTransaction": 5
                       },
                       "rpc_response_bytes_per_credit": 65536,
-                      "max_webhook_endpoints": 10,
+                      "max_webhook_endpoints": 3,
                       "free_testnet_webhooks": 0,
                       "free_testnet_daily_deliveries": 0,
+                      "max_watched_addresses": 100,
+                      "max_watched_addresses_per_endpoint": 1000,
+                      "unfiltered_webhooks": false,
                       "testnet_free": true,
-                      "testnet_daily_requests": 10000
+                      "testnet_daily_requests": 10000,
+                      "history_reach_days": 365,
+                      "history_reach_ledgers": 6307200,
+                      "max_concurrent_queries": 2,
+                      "advanced_queries": true,
+                      "mainnet_webhooks": true,
+                      "old_history_multiplier": 3,
+                      "old_history_min_credits": 30,
+                      "old_history_days": 90,
+                      "webhook_delivery_credits": 5
                     },
                     {
                       "name": "growth",
-                      "monthly_fee_cents": 9900,
-                      "included_credits": 12000000,
-                      "rate_per_minute": 3000,
+                      "monthly_fee_cents": 24900,
+                      "included_credits": 18000000,
+                      "rate_per_minute": 2000,
                       "max_page_size": 200,
                       "account_max_page_size": 1000,
                       "deep_history": true,
@@ -4263,17 +4345,29 @@
                         "simulateTransaction": 5
                       },
                       "rpc_response_bytes_per_credit": 65536,
-                      "max_webhook_endpoints": 50,
+                      "max_webhook_endpoints": 25,
                       "free_testnet_webhooks": 0,
                       "free_testnet_daily_deliveries": 0,
+                      "max_watched_addresses": 10000,
+                      "max_watched_addresses_per_endpoint": 1000,
+                      "unfiltered_webhooks": false,
                       "testnet_free": true,
-                      "testnet_daily_requests": 10000
+                      "testnet_daily_requests": 50000,
+                      "history_reach_days": 0,
+                      "history_reach_ledgers": 0,
+                      "max_concurrent_queries": 6,
+                      "advanced_queries": true,
+                      "mainnet_webhooks": true,
+                      "old_history_multiplier": 3,
+                      "old_history_min_credits": 30,
+                      "old_history_days": 90,
+                      "webhook_delivery_credits": 5
                     },
                     {
-                      "name": "scale",
+                      "name": "business",
                       "monthly_fee_cents": 49900,
-                      "included_credits": 64000000,
-                      "rate_per_minute": 6000,
+                      "included_credits": 50000000,
+                      "rate_per_minute": 5000,
                       "max_page_size": 200,
                       "account_max_page_size": 1000,
                       "deep_history": true,
@@ -4297,11 +4391,23 @@
                         "simulateTransaction": 5
                       },
                       "rpc_response_bytes_per_credit": 65536,
-                      "max_webhook_endpoints": 250,
+                      "max_webhook_endpoints": 50,
                       "free_testnet_webhooks": 0,
                       "free_testnet_daily_deliveries": 0,
+                      "max_watched_addresses": 25000,
+                      "max_watched_addresses_per_endpoint": 1000,
+                      "unfiltered_webhooks": false,
                       "testnet_free": true,
-                      "testnet_daily_requests": 10000
+                      "testnet_daily_requests": 100000,
+                      "history_reach_days": 0,
+                      "history_reach_ledgers": 0,
+                      "max_concurrent_queries": 12,
+                      "advanced_queries": true,
+                      "mainnet_webhooks": true,
+                      "old_history_multiplier": 3,
+                      "old_history_min_credits": 30,
+                      "old_history_days": 90,
+                      "webhook_delivery_credits": 5
                     },
                     {
                       "name": "enterprise",
@@ -4334,8 +4440,20 @@
                       "max_webhook_endpoints": 0,
                       "free_testnet_webhooks": 0,
                       "free_testnet_daily_deliveries": 0,
+                      "max_watched_addresses": 0,
+                      "max_watched_addresses_per_endpoint": 1000,
+                      "unfiltered_webhooks": true,
                       "testnet_free": true,
-                      "testnet_daily_requests": null
+                      "testnet_daily_requests": null,
+                      "history_reach_days": 0,
+                      "history_reach_ledgers": 0,
+                      "max_concurrent_queries": 32,
+                      "advanced_queries": true,
+                      "mainnet_webhooks": true,
+                      "old_history_multiplier": 3,
+                      "old_history_min_credits": 30,
+                      "old_history_days": 90,
+                      "webhook_delivery_credits": 5
                     }
                   ]
                 }
@@ -4467,99 +4585,6 @@
             "lang": "python",
             "label": "Python",
             "source": "import json\nimport os\n\nimport requests\n\nres = requests.get(\n    \"https://api-testnet.lumeus.dev/billing/status\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
-          }
-        ]
-      }
-    },
-    "/billing/portal": {
-      "post": {
-        "operationId": "openBillingPortal",
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Open the billing portal",
-        "description": "Returns a Stripe billing portal URL where the workspace owner manages the subscription, payment method and invoices. Requires a workspace that has a Stripe customer. Served by the Activity host for all products. Read-only and publishable keys get 403.",
-        "responses": {
-          "200": {
-            "description": "A billing portal URL.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "url": {
-                      "type": "string",
-                      "description": "Stripe billing portal URL. Open it in the browser."
-                    }
-                  },
-                  "required": [
-                    "url"
-                  ]
-                },
-                "example": {
-                  "url": "https://billing.stripe.com/p/session/test_0000"
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-                "schema": {
-                  "type": "string",
-                  "pattern": "^req_[0-9a-f]{24}$"
-                }
-              },
-              "RateLimit-Limit": {
-                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Remaining": {
-                "description": "Whole requests left in the bucket after this one.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Reset": {
-                "description": "Seconds until the bucket is full again.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/HTTP401"
-          },
-          "403": {
-            "$ref": "#/components/responses/HTTP403_3"
-          },
-          "405": {
-            "$ref": "#/components/responses/HTTP405_21"
-          },
-          "429": {
-            "$ref": "#/components/responses/HTTP429_3"
-          },
-          "503": {
-            "$ref": "#/components/responses/HTTP503_9"
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "bash",
-            "label": "cURL",
-            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/portal' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
-          },
-          {
-            "lang": "javascript",
-            "label": "JavaScript",
-            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/portal', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
-          },
-          {
-            "lang": "python",
-            "label": "Python",
-            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/portal\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
           }
         ]
       }
@@ -4721,7 +4746,7 @@
             "$ref": "#/components/responses/HTTP403_3"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_22"
+            "$ref": "#/components/responses/HTTP405_21"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_4"
@@ -4730,7 +4755,7 @@
             "$ref": "#/components/responses/HTTP429_3"
           },
           "503": {
-            "$ref": "#/components/responses/HTTP503_10"
+            "$ref": "#/components/responses/HTTP503_9"
           }
         },
         "x-codeSamples": [
@@ -4884,13 +4909,13 @@
             "$ref": "#/components/responses/HTTP404_6"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_23"
+            "$ref": "#/components/responses/HTTP405_22"
           },
           "429": {
             "$ref": "#/components/responses/HTTP429_3"
           },
           "503": {
-            "$ref": "#/components/responses/HTTP503_11"
+            "$ref": "#/components/responses/HTTP503_10"
           }
         },
         "x-codeSamples": [
@@ -4928,7 +4953,7 @@
             "$ref": "#/components/responses/HTTP403_3"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_24"
+            "$ref": "#/components/responses/HTTP405_23"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_5"
@@ -4967,7 +4992,7 @@
           "Billing"
         ],
         "summary": "Start a plan subscription",
-        "description": "Returns a Stripe Checkout URL that subscribes the workspace to Starter, Growth or Scale. One paid subscription per workspace: a new checkout expires the previous unpaid session, so only the newest one can be paid. USD only. The plan changes when Stripe reports the subscription active, not on the redirect. Not charged in credits and not capped, so a workspace at its Free limit can upgrade. Served by the Activity host for all products. Read-only and publishable keys get 403.",
+        "description": "Returns a Stripe Checkout URL that subscribes the workspace to Starter or Growth. Checkout accepts promotion codes. One paid subscription per workspace: a new checkout expires the previous unpaid session, so only the newest one can be paid. USD only. The plan changes when Stripe reports the subscription active, not on the redirect. Not charged in credits and not capped, so a workspace that has used its credits can upgrade. Served by the Activity host for all products. Read-only and publishable keys get 403.",
         "requestBody": {
           "required": true,
           "content": {
@@ -4981,7 +5006,7 @@
                     "enum": [
                       "starter",
                       "growth",
-                      "scale"
+                      "business"
                     ]
                   }
                 },
@@ -4990,7 +5015,7 @@
                 ]
               },
               "example": {
-                "plan": "growth"
+                "plan": "starter"
               }
             }
           }
@@ -5055,7 +5080,7 @@
             "$ref": "#/components/responses/HTTP403_3"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_25"
+            "$ref": "#/components/responses/HTTP405_24"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_6"
@@ -5067,38 +5092,349 @@
             "$ref": "#/components/responses/HTTP502"
           },
           "503": {
-            "$ref": "#/components/responses/HTTP503_9"
+            "$ref": "#/components/responses/HTTP503_11"
           }
         },
         "x-codeSamples": [
           {
             "lang": "bash",
             "label": "cURL",
-            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/checkout' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"plan\":\"growth\"}'"
+            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/checkout' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"plan\":\"starter\"}'"
           },
           {
             "lang": "javascript",
             "label": "JavaScript",
-            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/checkout', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify({\n    \"plan\": \"growth\"\n  }),\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/checkout', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify({\n    \"plan\": \"starter\"\n  }),\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
           },
           {
             "lang": "python",
             "label": "Python",
-            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/checkout\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    json={\n        \"plan\": \"growth\"\n    },\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/checkout\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    json={\n        \"plan\": \"starter\"\n    },\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+          }
+        ]
+      }
+    },
+    "/billing/card": {
+      "post": {
+        "operationId": "verifyCardForMainnet",
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Verify a card for Mainnet",
+        "description": "Free plan only needs this: Mainnet answers 402 card_required until the workspace verifies a card. Returns a Stripe Checkout URL in setup mode: the card is saved with Stripe and never charged. Stripe confirms the card by webhook within seconds; then `GET /v1/me` shows card_check verified. One card verifies one workspace: a card that already verifies another workspace leaves card_check at card_in_use. A paid plan's checkout verifies the workspace too. Served by the Activity host for all products. Read-only and publishable keys get 403.",
+        "responses": {
+          "200": {
+            "description": "A Stripe Checkout URL where the workspace saves a card.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "Stripe Checkout URL (setup mode). Open it in the browser."
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ]
+                },
+                "example": {
+                  "url": "https://checkout.stripe.com/c/pay/cs_test_0000"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[0-9a-f]{24}$"
+                }
+              },
+              "RateLimit-Limit": {
+                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Whole requests left in the bucket after this one.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the bucket is full again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403_3"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405_25"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409_7"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429_3"
+          },
+          "502": {
+            "$ref": "#/components/responses/HTTP502_2"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503_7"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/card' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/card', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/card\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
           }
         ]
       }
     },
     "/billing/subscription": {
-      "post": {
-        "operationId": "changeSubscriptionPlan",
+      "get": {
+        "operationId": "getSubscription",
         "tags": [
           "Billing"
         ],
-        "summary": "Change the subscription plan",
-        "description": "Moves the current subscription to another self-serve plan (upgrade or downgrade). Prorations are invoiced at once; an upgrade whose proration payment fails is not applied. 409 when the workspace has no subscription. Served by the Activity host for all products. Read-only and publishable keys get 403.",
+        "summary": "Get the subscription",
+        "description": "Returns the workspace's plan and, when it has a subscription, its period, scheduled downgrade or cancellation, payment method and any unpaid invoice. Served by the Activity host for all products. Read-only and publishable keys get 403.",
+        "responses": {
+          "200": {
+            "description": "The plan and the current subscription.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "plan": {
+                      "type": "string",
+                      "description": "The workspace's plan now."
+                    },
+                    "subscription": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Stripe subscription ID."
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "Stripe subscription status, for example active, past_due or unpaid."
+                        },
+                        "plan": {
+                          "type": "string",
+                          "description": "The plan the subscription is on now."
+                        },
+                        "current_period_start": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "current_period_end": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "End of the current period: when the next monthly fee is charged, or when a scheduled change takes effect."
+                        },
+                        "cancel_at_period_end": {
+                          "type": "boolean",
+                          "description": "True when the subscription ends at current_period_end and the workspace returns to Free."
+                        },
+                        "scheduled_plan": {
+                          "type": "string",
+                          "description": "The plan a scheduled downgrade switches to at scheduled_at. Omitted when none."
+                        },
+                        "scheduled_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "payment_method": {
+                          "type": "string",
+                          "description": "Display label of the payment method, for example `Visa ending 4242`."
+                        },
+                        "open_invoice_url": {
+                          "type": "string",
+                          "description": "Hosted page of an unpaid invoice (a failed renewal or upgrade payment), where it can be paid."
+                        },
+                        "pending_upgrade": {
+                          "type": "string",
+                          "description": "Set while an upgrade to this plan waits for its payment."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "plan",
+                        "current_period_start",
+                        "current_period_end",
+                        "cancel_at_period_end"
+                      ],
+                      "nullable": true,
+                      "description": "The current subscription as Stripe has it now; null on Free and Enterprise without a subscription."
+                    }
+                  },
+                  "required": [
+                    "plan",
+                    "subscription"
+                  ]
+                },
+                "example": {
+                  "plan": "starter",
+                  "subscription": {
+                    "id": "sub_0000000000000000",
+                    "status": "active",
+                    "plan": "starter",
+                    "current_period_start": "2026-10-12T09:30:00Z",
+                    "current_period_end": "2026-11-12T09:30:00Z",
+                    "cancel_at_period_end": false,
+                    "payment_method": "Visa ending 4242"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[0-9a-f]{24}$"
+                }
+              },
+              "RateLimit-Limit": {
+                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Whole requests left in the bucket after this one.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the bucket is full again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403_3"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405_26"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429_3"
+          },
+          "502": {
+            "$ref": "#/components/responses/HTTP502_3"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503_11"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "curl --fail-with-body -sS 'https://api-testnet.lumeus.dev/billing/subscription' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/subscription', {\n  method: 'GET',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "import json\nimport os\n\nimport requests\n\nres = requests.get(\n    \"https://api-testnet.lumeus.dev/billing/subscription\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "retiredPlanChangeRoute",
+        "tags": [
+          "Retired"
+        ],
+        "summary": "Retired plan change route",
+        "description": "Retired 2026-11-03. Every authenticated call answers 409 and changes nothing: paid plan changes, cancellations and their payments are confirmed on Stripe's pages. Open them with `POST /billing/portal` and `{\"plan\": ...}`.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403_3"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405_26"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409_8"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429_3"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503_11"
+          }
+        },
+        "deprecated": true,
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/subscription' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/subscription', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/subscription\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+          }
+        ]
+      }
+    },
+    "/billing/portal": {
+      "post": {
+        "operationId": "openStripeForPlanChangeOrBilling",
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Open Stripe for a plan change or billing",
+        "description": "Returns a Stripe Customer Portal URL. Every paid plan change, cancellation and payment is confirmed on Stripe's pages, with any card; Lumeus never charges from its own API. Without a body the portal opens on its home (plan, payment method, invoices). With `plan` it opens on the confirmation of that change, or on the home when Stripe can't confirm it in one step (an unpaid invoice, or a change or cancellation already scheduled). After the flow Stripe returns to the dashboard, and the plan changes when Stripe's subscription update is reconciled, within seconds. Served by the Activity host for all products. Read-only and publishable keys get 403.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -5106,17 +5442,22 @@
                 "properties": {
                   "plan": {
                     "type": "string",
-                    "description": "Self-serve plan to buy.",
+                    "description": "Open on Stripe's confirmation of a change to this plan: an upgrade is charged now with proration, a downgrade or free (cancel) applies at the period end. Needs a subscription; start one with `POST /billing/checkout`.",
                     "enum": [
+                      "free",
                       "starter",
                       "growth",
-                      "scale"
+                      "business"
+                    ]
+                  },
+                  "flow": {
+                    "type": "string",
+                    "description": "Open on the payment method update instead.",
+                    "enum": [
+                      "payment_method"
                     ]
                   }
-                },
-                "required": [
-                  "plan"
-                ]
+                }
               },
               "example": {
                 "plan": "growth"
@@ -5125,31 +5466,24 @@
           }
         },
         "responses": {
-          "202": {
-            "description": "The change is requested; the plan switches when Stripe confirms it.",
+          "200": {
+            "description": "A Stripe Customer Portal URL.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "status": {
+                    "url": {
                       "type": "string",
-                      "enum": [
-                        "requested"
-                      ]
-                    },
-                    "plan": {
-                      "type": "string"
+                      "description": "Stripe Customer Portal URL. Open it in the browser."
                     }
                   },
                   "required": [
-                    "status",
-                    "plan"
+                    "url"
                   ]
                 },
                 "example": {
-                  "status": "requested",
-                  "plan": "growth"
+                  "url": "https://billing.stripe.com/p/session/test_0000"
                 }
               }
             },
@@ -5182,7 +5516,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/HTTP400_14"
+            "$ref": "#/components/responses/HTTP400_15"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
@@ -5191,36 +5525,132 @@
             "$ref": "#/components/responses/HTTP403_3"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_26"
+            "$ref": "#/components/responses/HTTP405_27"
           },
           "409": {
-            "$ref": "#/components/responses/HTTP409_7"
+            "$ref": "#/components/responses/HTTP409_9"
           },
           "429": {
             "$ref": "#/components/responses/HTTP429_3"
           },
           "502": {
-            "$ref": "#/components/responses/HTTP502_2"
+            "$ref": "#/components/responses/HTTP502_3"
           },
           "503": {
-            "$ref": "#/components/responses/HTTP503_9"
+            "$ref": "#/components/responses/HTTP503_11"
           }
         },
         "x-codeSamples": [
           {
             "lang": "bash",
             "label": "cURL",
-            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/subscription' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"plan\":\"growth\"}'"
+            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/portal' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"plan\":\"growth\"}'"
           },
           {
             "lang": "javascript",
             "label": "JavaScript",
-            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/subscription', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify({\n    \"plan\": \"growth\"\n  }),\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/portal', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify({\n    \"plan\": \"growth\"\n  }),\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
           },
           {
             "lang": "python",
             "label": "Python",
-            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/subscription\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    json={\n        \"plan\": \"growth\"\n    },\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/portal\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    json={\n        \"plan\": \"growth\"\n    },\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+          }
+        ]
+      }
+    },
+    "/billing/subscription/preview": {
+      "post": {
+        "operationId": "retiredPlanChangePreviewRoute",
+        "tags": [
+          "Retired"
+        ],
+        "summary": "Retired plan change preview route",
+        "description": "Retired 2026-11-03. Every authenticated call answers 409 and changes nothing: paid plan changes, cancellations and their payments are confirmed on Stripe's pages. Open them with `POST /billing/portal` and `{\"plan\": ...}`.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403_3"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405_28"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409_10"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429_3"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503_11"
+          }
+        },
+        "deprecated": true,
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/subscription/preview' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/subscription/preview', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/subscription/preview\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+          }
+        ]
+      }
+    },
+    "/billing/subscription/resume": {
+      "post": {
+        "operationId": "retiredPlanResumeRoute",
+        "tags": [
+          "Retired"
+        ],
+        "summary": "Retired plan resume route",
+        "description": "Retired 2026-11-03. Every authenticated call answers 409 and changes nothing: paid plan changes, cancellations and their payments are confirmed on Stripe's pages. Open them with `POST /billing/portal` and `{\"plan\": ...}`.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403_3"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405_29"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409_11"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429_3"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503_11"
+          }
+        },
+        "deprecated": true,
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "curl --fail-with-body -sS -X POST 'https://api-testnet.lumeus.dev/billing/subscription/resume' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/billing/subscription/resume', {\n  method: 'POST',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://api-testnet.lumeus.dev/billing/subscription/resume\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
           }
         ]
       }
@@ -5272,7 +5702,7 @@
             }
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_27"
+            "$ref": "#/components/responses/HTTP405_30"
           },
           "503": {
             "$ref": "#/components/responses/HTTP503_12"
@@ -5362,11 +5792,14 @@
           },
           "code": {
             "type": "string",
-            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): monthly credit quota exhausted on a hard-capped plan. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Assets): as_of_ledger is not answered from the balance history; start a snapshot job (POST /snapshots) or retry later. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate, concurrency or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
+            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; Activity, Assets and RPC): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. plan_upgrade_required: 402 (Mainnet Activity): the plan does not include this feature (contract-event topic search and the `/activity` feed on Free); upgrade to Starter or higher. Testnet is open to every plan. history_out_of_plan: 402 (Mainnet Activity): the requested history (since_ledger, cursor, pinned snapshot or transaction) is older than the plan's history reach; the message names the first readable ledger. Start there or upgrade. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Assets): as_of_ledger is not answered from the balance history; start a snapshot job (POST /snapshots) or retry later. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. concurrency_limited: 429 (Activity, both networks): the organization already runs its plan's parallel Activity queries (max_concurrent_queries in /v1/plans); retry after Retry-After (1) seconds, or run fewer reads at once. Not charged. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
             "enum": [
               "invalid_request",
               "unauthorized",
               "payment_required",
+              "card_required",
+              "plan_upgrade_required",
+              "history_out_of_plan",
               "forbidden",
               "not_found",
               "topic_search_disabled",
@@ -5378,6 +5811,7 @@
               "response_too_large",
               "precondition_required",
               "rate_limited",
+              "concurrency_limited",
               "internal_error",
               "not_implemented",
               "busy",
@@ -5959,6 +6393,23 @@
           "billing_linked": {
             "type": "boolean"
           },
+          "self_serve_billing": {
+            "type": "boolean",
+            "description": "True when this workspace can buy and change plans itself in the dashboard (`POST /billing/checkout` and `POST /billing/subscription`). When false, email hello@lumeus.dev to change the plan."
+          },
+          "mainnet_card_required": {
+            "type": "boolean",
+            "description": "True when the plan needs a verified card for Mainnet (Free). Read it with card_check."
+          },
+          "card_check": {
+            "type": "string",
+            "description": "Card check state: none (no card verified), verified (a saved card or a paid checkout), or card_in_use (the last card offered already verifies another workspace; offer another card). Mainnet answers 402 card_required while mainnet_card_required is true and card_check is not verified.",
+            "enum": [
+              "none",
+              "verified",
+              "card_in_use"
+            ]
+          },
           "prepaid_enabled": {
             "type": "boolean"
           },
@@ -6229,6 +6680,14 @@
           "request_id": {
             "type": "string",
             "description": "The X-Request-Id returned with the response. Absent on rows recorded before 2026-10-20."
+          },
+          "target": {
+            "type": "string",
+            "description": "The concrete request: the path with its IDs and query string (Activity, Assets), or the JSON-RPC params (RPC; for a batch, each call's method and params). Up to 4,096 bytes; Lumeus key values are replaced with `[redacted]`. Absent when empty and on rows recorded before 2026-10-29."
+          },
+          "client_ip": {
+            "type": "string",
+            "description": "The caller's IP address. Absent on rows recorded before 2026-10-29."
           }
         },
         "required": [
@@ -6659,16 +7118,37 @@
         }
       },
       "HTTP402": {
-        "description": "Mainnet only: the plan's monthly credits are used up on a hard-capped plan (Free; code payment_required). Upgrade, or wait for the next period. Testnet requests cost no credits, so Testnet never answers 402.",
+        "description": "Mainnet only: the plan does not cover this request. payment_required: the workspace has used its plan's monthly credits (Enterprise is unlimited). On Activity also history_out_of_plan (older than the plan's history reach) and plan_upgrade_required (topic search or the `/activity` feed on Free). card_required: a Free workspace has not verified a card yet; save one on the [Billing page](https://app.lumeus.dev/billing) (never charged). Upgrade on the [Plans page](https://app.lumeus.dev/plans), or wait for the next period. Testnet never answers 402.",
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
             },
-            "example": {
-              "code": "payment_required",
-              "error": "monthly credit quota exhausted - top up credits or upgrade your plan",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            "examples": {
+              "Mainnet monthly credits used up": {
+                "summary": "Mainnet monthly credits used up",
+                "value": {
+                  "code": "payment_required",
+                  "error": "monthly credits used up - upgrade your plan at https://app.lumeus.dev/plans or contact hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Free plan without a verified card": {
+                "summary": "Free plan without a verified card",
+                "value": {
+                  "code": "card_required",
+                  "error": "verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Older than the plan's history reach": {
+                "summary": "Older than the plan's history reach",
+                "value": {
+                  "code": "history_out_of_plan",
+                  "error": "the free plan reaches 30 days of history (ledger 61234567 onwards); start at or after that ledger, or upgrade for longer history",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
             }
           }
         },
@@ -6755,7 +7235,7 @@
         }
       },
       "HTTP429": {
-        "description": "A rate or concurrency limit was reached, or on Testnet the organization's daily Testnet request cap (10,000 requests a day across Activity, Assets and RPC); the code is rate_limited for both. Wait Retry-After seconds. A rate_limited answer whose Retry-After is greater than 60 is the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. A refused request costs nothing and does not count toward the cap.",
+        "description": "A rate or concurrency limit was reached (on Activity, the plan's parallel query cap answers concurrency_limited with Retry-After 1, on both networks), or on Testnet the organization's daily Testnet request cap (10,000 requests a day across Activity, Assets and RPC); the code is rate_limited for both. Wait Retry-After seconds. A rate_limited answer whose Retry-After is greater than 60 is the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. A refused request costs nothing and does not count toward the cap.",
         "content": {
           "application/json": {
             "schema": {
@@ -6775,6 +7255,14 @@
                 "value": {
                   "code": "rate_limited",
                   "error": "rate limit exceeded",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Parallel queries": {
+                "summary": "Plan parallel query cap (Retry-After: 1)",
+                "value": {
+                  "code": "concurrency_limited",
+                  "error": "the starter plan runs 2 Activity queries at a time per organization and that many are already running; retry when one finishes, or upgrade for more parallel queries",
                   "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
                 }
               }
@@ -6964,6 +7452,59 @@
           }
         }
       },
+      "HTTP402_2": {
+        "description": "Mainnet only: the plan does not cover this request. payment_required: the workspace has used its plan's monthly credits (Enterprise is unlimited). On Activity also history_out_of_plan (older than the plan's history reach) and plan_upgrade_required (topic search or the `/activity` feed on Free). card_required: a Free workspace has not verified a card yet; save one on the [Billing page](https://app.lumeus.dev/billing) (never charged). Upgrade on the [Plans page](https://app.lumeus.dev/plans), or wait for the next period. Testnet never answers 402.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Mainnet monthly credits used up": {
+                "summary": "Mainnet monthly credits used up",
+                "value": {
+                  "code": "payment_required",
+                  "error": "monthly credits used up - upgrade your plan at https://app.lumeus.dev/plans or contact hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Free plan without a verified card": {
+                "summary": "Free plan without a verified card",
+                "value": {
+                  "code": "card_required",
+                  "error": "verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Older than the plan's history reach": {
+                "summary": "Older than the plan's history reach",
+                "value": {
+                  "code": "history_out_of_plan",
+                  "error": "the free plan reaches 30 days of history (ledger 61234567 onwards); start at or after that ledger, or upgrade for longer history",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Topic search not included in the plan": {
+                "summary": "Topic search not included in the plan",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "Contract-event topic search is not included in the free plan; upgrade to Starter or higher at https://app.lumeus.dev/billing",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
       "HTTP404": {
         "description": "Contract-event topic search is not enabled on this network (code topic_search_disabled; topicN requests only).",
         "content": {
@@ -7095,6 +7636,51 @@
           }
         }
       },
+      "HTTP402_3": {
+        "description": "Mainnet only: the plan does not cover this request. payment_required: the workspace has used its plan's monthly credits (Enterprise is unlimited). On Activity also history_out_of_plan (older than the plan's history reach) and plan_upgrade_required (topic search or the `/activity` feed on Free). card_required: a Free workspace has not verified a card yet; save one on the [Billing page](https://app.lumeus.dev/billing) (never charged). Upgrade on the [Plans page](https://app.lumeus.dev/plans), or wait for the next period. Testnet never answers 402.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Mainnet monthly credits used up": {
+                "summary": "Mainnet monthly credits used up",
+                "value": {
+                  "code": "payment_required",
+                  "error": "monthly credits used up - upgrade your plan at https://app.lumeus.dev/plans or contact hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Free plan without a verified card": {
+                "summary": "Free plan without a verified card",
+                "value": {
+                  "code": "card_required",
+                  "error": "verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Older than the plan's history reach": {
+                "summary": "Older than the plan's history reach",
+                "value": {
+                  "code": "history_out_of_plan",
+                  "error": "this transaction is older than the free plan's 30 days of history; upgrade for longer history",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
       "HTTP404_2": {
         "description": "Unknown hash in this snapshot (code not_found). On Mainnet the lookup costs the route's minimum credit, because it searched the indexed history; Testnet requests cost no credits.",
         "content": {
@@ -7164,6 +7750,59 @@
                 "value": {
                   "code": "invalid_request",
                   "error": "unknown query parameter \"foo\"; supported: order, limit, cursor, since_ledger, until_ledger, generation, snapshot_ledger",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP402_4": {
+        "description": "Mainnet only: the plan does not cover this request. payment_required: the workspace has used its plan's monthly credits (Enterprise is unlimited). On Activity also history_out_of_plan (older than the plan's history reach) and plan_upgrade_required (topic search or the `/activity` feed on Free). card_required: a Free workspace has not verified a card yet; save one on the [Billing page](https://app.lumeus.dev/billing) (never charged). Upgrade on the [Plans page](https://app.lumeus.dev/plans), or wait for the next period. Testnet never answers 402.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Mainnet monthly credits used up": {
+                "summary": "Mainnet monthly credits used up",
+                "value": {
+                  "code": "payment_required",
+                  "error": "monthly credits used up - upgrade your plan at https://app.lumeus.dev/plans or contact hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Free plan without a verified card": {
+                "summary": "Free plan without a verified card",
+                "value": {
+                  "code": "card_required",
+                  "error": "verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Older than the plan's history reach": {
+                "summary": "Older than the plan's history reach",
+                "value": {
+                  "code": "history_out_of_plan",
+                  "error": "the free plan reaches 30 days of history (ledger 61234567 onwards); start at or after that ledger, or upgrade for longer history",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Feed not included in the plan": {
+                "summary": "Feed not included in the plan",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "The /activity network feed is not included in the free plan; upgrade to Starter or higher at https://app.lumeus.dev/billing",
                   "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
                 }
               }
@@ -8256,60 +8895,6 @@
           }
         }
       },
-      "HTTP405_21": {
-        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "method_not_allowed",
-              "error": "method GET is not allowed on /billing/portal; allowed: POST",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          }
-        }
-      },
-      "HTTP503_9": {
-        "description": "Temporarily unavailable (code unavailable). Wait Retry-After seconds and retry; do not assume the request failed permanently.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "unavailable",
-              "error": "billing is not enabled",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          },
-          "Retry-After": {
-            "description": "Seconds to wait before retrying.",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        }
-      },
       "HTTP400_13": {
         "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
         "content": {
@@ -8334,7 +8919,7 @@
           }
         }
       },
-      "HTTP405_22": {
+      "HTTP405_21": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -8382,7 +8967,7 @@
           }
         }
       },
-      "HTTP503_10": {
+      "HTTP503_9": {
         "description": "Temporarily unavailable (code unavailable). Wait Retry-After seconds and retry; do not assume the request failed permanently.",
         "content": {
           "application/json": {
@@ -8436,7 +9021,7 @@
           }
         }
       },
-      "HTTP405_23": {
+      "HTTP405_22": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -8460,7 +9045,7 @@
           }
         }
       },
-      "HTTP503_11": {
+      "HTTP503_10": {
         "description": "Temporarily unavailable (code unavailable). Wait Retry-After seconds and retry; do not assume the request failed permanently.",
         "content": {
           "application/json": {
@@ -8490,7 +9075,7 @@
           }
         }
       },
-      "HTTP405_24": {
+      "HTTP405_23": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -8547,7 +9132,7 @@
             },
             "example": {
               "code": "invalid_request",
-              "error": "plan must be starter, growth or scale",
+              "error": "plan must be starter, growth or business",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
           }
@@ -8562,7 +9147,7 @@
           }
         }
       },
-      "HTTP405_25": {
+      "HTTP405_24": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -8587,7 +9172,7 @@
         }
       },
       "HTTP409_6": {
-        "description": "code conflict. reason subscription_exists: the workspace already has a subscription (change plans with `POST /billing/subscription` or in the portal). reason subscription_pending: a paid Checkout's subscription is still being applied. On a host where plan checkout is off, every call answers 409 with no reason. portal_url, when present, opens the billing portal.",
+        "description": "code conflict. reason self_serve_unavailable: self-serve plan changes are not available for this workspace; email hello@lumeus.dev to change the plan. reason subscription_exists: the workspace already has a subscription (change plans on Stripe with `POST /billing/portal`). reason subscription_pending: a paid Checkout's subscription is still being applied. On a host where plan checkout is off, every call answers 409 with no reason. portal_url, when present, opens the billing portal.",
         "content": {
           "application/json": {
             "schema": {
@@ -8602,6 +9187,7 @@
                 "reason": {
                   "type": "string",
                   "enum": [
+                    "self_serve_unavailable",
                     "subscription_exists",
                     "subscription_pending"
                   ]
@@ -8618,11 +9204,25 @@
                 "code"
               ]
             },
-            "example": {
-              "code": "conflict",
-              "error": "this workspace already has a subscription; change plans with POST /billing/subscription or manage it in the billing portal",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21",
-              "reason": "subscription_exists"
+            "examples": {
+              "Self-serve plan changes not available": {
+                "summary": "Self-serve plan changes not available",
+                "value": {
+                  "code": "conflict",
+                  "error": "plan changes for this workspace are handled by Lumeus: email hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21",
+                  "reason": "self_serve_unavailable"
+                }
+              },
+              "Subscription exists": {
+                "summary": "Subscription exists",
+                "value": {
+                  "code": "conflict",
+                  "error": "this workspace already has a subscription; change plans with POST /billing/portal",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21",
+                  "reason": "subscription_exists"
+                }
+              }
             }
           }
         },
@@ -8660,7 +9260,37 @@
           }
         }
       },
-      "HTTP405_26": {
+      "HTTP503_11": {
+        "description": "Temporarily unavailable (code unavailable). Wait Retry-After seconds and retry; do not assume the request failed permanently.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "unavailable",
+              "error": "billing is not enabled",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "HTTP405_25": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -8669,7 +9299,7 @@
             },
             "example": {
               "code": "method_not_allowed",
-              "error": "method GET is not allowed on /billing/subscription; allowed: POST",
+              "error": "method GET is not allowed on /billing/card; allowed: POST",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
           }
@@ -8685,7 +9315,7 @@
         }
       },
       "HTTP409_7": {
-        "description": "The workspace has no subscription (code conflict). Start one with `POST /billing/checkout`.",
+        "description": "The workspace has already verified a card (code conflict).",
         "content": {
           "application/json": {
             "schema": {
@@ -8693,7 +9323,7 @@
             },
             "example": {
               "code": "conflict",
-              "error": "this workspace has no subscription; start one with POST /billing/checkout",
+              "error": "this workspace has already verified a card",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
           }
@@ -8709,7 +9339,7 @@
         }
       },
       "HTTP502_2": {
-        "description": "Stripe could not change the plan (code internal_error). Retry later.",
+        "description": "Stripe could not start the session (code internal_error). Retry later.",
         "content": {
           "application/json": {
             "schema": {
@@ -8717,7 +9347,103 @@
             },
             "example": {
               "code": "internal_error",
-              "error": "could not change the plan",
+              "error": "could not start the card check",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP405_26": {
+        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "method_not_allowed",
+              "error": "method PUT is not allowed on /billing/subscription; allowed: GET, HEAD, POST",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP502_3": {
+        "description": "Stripe could not be reached (code internal_error). Retry later.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "internal_error",
+              "error": "could not reach the payment provider; try again",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP409_8": {
+        "description": "Always: plan changes are confirmed on Stripe (code conflict).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "plan changes are confirmed on Stripe: POST /billing/portal with {\"plan\": \"...\"} returns the page",
+              "code": "conflict",
+              "request_id": "req_000000000000000000000000"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP400_15": {
+        "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "invalid_request",
+              "error": "plan must be free, starter, growth or business",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
           }
@@ -8733,6 +9459,194 @@
         }
       },
       "HTTP405_27": {
+        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "method_not_allowed",
+              "error": "method GET is not allowed on /billing/portal; allowed: POST",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP409_9": {
+        "description": "The workspace has no subscription (code conflict): start one with `POST /billing/checkout`. Also when the workspace is already on the plan. reason self_serve_unavailable: self-serve plan changes are not available for this workspace; email hello@lumeus.dev to change the plan.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Present only for self_serve_unavailable.",
+                  "enum": [
+                    "self_serve_unavailable"
+                  ]
+                },
+                "request_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error",
+                "code"
+              ]
+            },
+            "examples": {
+              "Self-serve plan changes not available": {
+                "summary": "Self-serve plan changes not available",
+                "value": {
+                  "code": "conflict",
+                  "error": "plan changes for this workspace are handled by Lumeus: email hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21",
+                  "reason": "self_serve_unavailable"
+                }
+              },
+              "No subscription": {
+                "summary": "No subscription",
+                "value": {
+                  "code": "conflict",
+                  "error": "this workspace has no subscription; start one with POST /billing/checkout",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Already on this plan": {
+                "summary": "Already on this plan",
+                "value": {
+                  "code": "conflict",
+                  "error": "the workspace is already on growth",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP405_28": {
+        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "method_not_allowed",
+              "error": "method GET is not allowed on /billing/subscription/preview; allowed: POST",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP409_10": {
+        "description": "Always: Stripe shows the price on its confirmation page (code conflict).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "plan changes are confirmed on Stripe: POST /billing/portal with {\"plan\": \"...\"} returns the page",
+              "code": "conflict",
+              "request_id": "req_000000000000000000000000"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP405_29": {
+        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "method_not_allowed",
+              "error": "method GET is not allowed on /billing/subscription/resume; allowed: POST",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP409_11": {
+        "description": "Always: undo a scheduled change on Stripe (code conflict).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "plan changes are confirmed on Stripe: POST /billing/portal with {\"plan\": \"...\"} returns the page",
+              "code": "conflict",
+              "request_id": "req_000000000000000000000000"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP405_30": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {

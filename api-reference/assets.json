@@ -3,7 +3,7 @@
   "info": {
     "title": "Lumeus Assets API",
     "version": "2026-09-15",
-    "description": "Lumeus Assets API on Stellar. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Scale plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet is free: Testnet requests cost no credits and are never billed. Each organization can make 10,000 Testnet requests a day across Activity, Assets and RPC (unlimited on Enterprise); the count resets at 00:00 UTC, and a request over it answers 429 rate_limited with Retry-After set to the seconds until then. Mainnet requests draw from the plan's monthly credits. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer <key>`, the same keys as Activity and RPC. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it (the other network answers 401). Publishable `lum_pub_…` keys work only on the routes marked \"Publishable keys allowed\", from an allowed browser origin.\n- **Headers.** Every response except `GET /readyz` carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON with a machine-readable code (see [errors](/guides/errors)). A path with an empty, `.` or `..` segment answers 400 invalid_request, a trailing slash answers 404 not_found, and a method the path does not accept answers 405 with an Allow header.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Operation-Id, X-Lumeus-Idempotency and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
+    "description": "Lumeus Assets API on Stellar. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Business plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet is free: Testnet requests cost no credits and are never billed. Each organization can make 10,000 Testnet requests a day across Activity, Assets and RPC (unlimited on Enterprise); the count resets at 00:00 UTC, and a request over it answers 429 rate_limited with Retry-After set to the seconds until then. Mainnet requests draw from the plan's monthly credits. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer <key>`, the same keys as Activity and RPC. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it (the other network answers 401). Publishable `lum_pub_…` keys work only on the routes marked \"Publishable keys allowed\", from an allowed browser origin.\n- **Headers.** Every response except `GET /readyz` carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON with a machine-readable code (see [errors](/guides/errors)). A path with an empty, `.` or `..` segment answers 400 invalid_request, a trailing slash answers 404 not_found, and a method the path does not accept answers 405 with an Allow header.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Operation-Id, X-Lumeus-Idempotency and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
     "license": {
       "name": "Lumeus API contract"
     }
@@ -53,7 +53,7 @@
           "Holdings"
         ],
         "summary": "List holdings of an address",
-        "description": "Every balance the address holds: XLM, trustlines (including zero balances with include=zero), liquidity pool shares, and SAC and custom-token balances held in contract storage, live or archived. Sorted by asset. Each record says how it was determined (source, verified); the completeness block says whether the whole answer is verified. G accounts also get an account block with spendable XLM; an unfunded or unknown G address answers 200 with `account: null` and no records. With as_of_ledger the holdings are read at a past ledger from the balance history (credit class assets-history, weight 5): include=closed is not available, unverified balances are not simulated, and publishable keys are not allowed. The history begins at read_view.bootstrap_ledger at the earliest; earlier ledgers need a snapshot job (`POST /snapshots`). Credit class assets-holdings: 1 × ceil(rows/100), at least one credit per started 64 KiB. Each unverified token simulated adds 1 credit. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Every balance the address holds: XLM, trustlines (including zero balances with include=zero), liquidity pool shares, and SAC and custom-token balances held in contract storage, live or archived. Sorted by asset. Each record says how it was determined (source, verified); the completeness block says whether the whole answer is verified. G accounts also get an account block with spendable XLM; an unfunded or unknown G address answers 200 with `account: null` and no records. With as_of_ledger the holdings are read at a past ledger from the balance history (credit class assets-history, weight 5): include=closed is not available, unverified balances are not simulated, and publishable keys are not allowed. The history begins at read_view.bootstrap_ledger at the earliest; earlier ledgers need a snapshot job (`POST /snapshots`). Credit class assets-holdings: 5 × ceil(rows/100), at least one credit per started 64 KiB. Each unverified token simulated adds 1 credit. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "address",
@@ -123,7 +123,7 @@
               "minimum": 1,
               "example": 5300000
             },
-            "description": "Read at this past ledger from the balance history (credit class assets-history, weight 5). 400 when after the latest applied ledger; 409 when the history cannot answer it exactly. Not available to publishable keys."
+            "description": "Read at this past ledger from the balance history (credit class assets-history, weight 25). 400 when after the latest applied ledger; 409 when the history cannot answer it exactly. Not available to publishable keys."
           },
           {
             "name": "limit",
@@ -312,7 +312,7 @@
           "Account state"
         ],
         "summary": "List claimable balances of an address",
-        "description": "Claimable balances the address can claim (role=claimant, default) or sponsors (role=sponsor). claimable_now is evaluated at read_view.as_of_closed_at. Credit class assets-account: 1 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Claimable balances the address can claim (role=claimant, default) or sponsors (role=sponsor). claimable_now is evaluated at read_view.as_of_closed_at. Credit class assets-account: 5 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "address",
@@ -539,7 +539,7 @@
           "Account state"
         ],
         "summary": "List open offers of an address",
-        "description": "Open DEX offers where the address is the seller. Credit class assets-account: 1 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Open DEX offers where the address is the seller. Credit class assets-account: 5 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "address",
@@ -710,7 +710,7 @@
           "Account state"
         ],
         "summary": "List token allowances of an address",
-        "description": "Live allowances the address granted (role=owner, default) or received (role=spender). Allowances are temporary entries: an absent or expired allowance is 0, and expired ones appear only with include=expired. Credit class assets-account: 1 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed. The amount 17014118346046923173168730371588.4105727 (the i128 maximum at 7 decimals) means an unlimited approval.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Live allowances the address granted (role=owner, default) or received (role=spender). Allowances are temporary entries: an absent or expired allowance is 0, and expired ones appear only with include=expired. Credit class assets-account: 5 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed. The amount 17014118346046923173168730371588.4105727 (the i128 maximum at 7 decimals) means an unlimited approval.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "address",
@@ -915,7 +915,7 @@
           "Tokens"
         ],
         "summary": "Search the token registry",
-        "description": "Tokens known on this network, sorted by holder_count descending. Identity is the asset ID: tokens are never merged by symbol. Credit class assets-registry: 1 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Tokens known on this network, sorted by holder_count descending. Identity is the asset ID: tokens are never merged by symbol. Credit class assets-registry: 5 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "q",
@@ -1139,7 +1139,7 @@
           "Tokens"
         ],
         "summary": "Get a token registry record",
-        "description": "Identity, SAC mapping, metadata (name, symbol, decimals, home_domain, stellar.toml), flags, holder_count, supply and supply_source. Credit class assets-registry: 1 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Identity, SAC mapping, metadata (name, symbol, decimals, home_domain, stellar.toml), flags, holder_count, supply and supply_source. Credit class assets-registry: 5 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "asset",
@@ -1280,7 +1280,7 @@
           "Tokens"
         ],
         "summary": "List ranked holders of a token",
-        "description": "Holders ranked by balance descending, then holder ascending. For a classic asset this is one merged list of trustline and SAC contract holders. Zero balances only with include=zero. Deep pages are cursor-only. With as_of_ledger the holders are read at a past ledger from the balance history (credit class assets-history, weight 5); holder_count is the count at that ledger, and the `supply` key is present and null (supply_source does not apply); assets with more than 100,000 holders answer 409 and need a snapshot job. Credit class assets-holders: 5 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys are not allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "Holders ranked by balance descending, then holder ascending. For a classic asset this is one merged list of trustline and SAC contract holders. Zero balances only with include=zero. Deep pages are cursor-only. With as_of_ledger the holders are read at a past ledger from the balance history (credit class assets-history, weight 5); holder_count is the count at that ledger, and the `supply` key is present and null (supply_source does not apply); assets with more than 100,000 holders answer 409 and need a snapshot job. Credit class assets-holders: 25 × ceil(rows/100), at least one credit per started 64 KiB. Publishable keys are not allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "asset",
@@ -1326,7 +1326,7 @@
               "minimum": 1,
               "example": 5300000
             },
-            "description": "Read at this past ledger from the balance history (credit class assets-history, weight 5). 400 when after the latest applied ledger; 409 when the history cannot answer it exactly. Not available to publishable keys."
+            "description": "Read at this past ledger from the balance history (credit class assets-history, weight 25). 400 when after the latest applied ledger; 409 when the history cannot answer it exactly. Not available to publishable keys."
           },
           {
             "name": "limit",
@@ -1501,7 +1501,7 @@
           "Tokens"
         ],
         "summary": "Get one holder and its rank",
-        "description": "One holder's balance and rank. The rank is exact when holder_count is at most 100,000; above that it comes from a periodic refresh and rank_as_of says which ledger. Credit class assets-holder: 2 × ceil(rows/100), at least one credit per started 64 KiB. While a large asset's rank is first computed the answer comes at once with rank null, rank_note and Retry-After, and is not charged. Publishable keys are not allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
+        "description": "One holder's balance and rank. The rank is exact when holder_count is at most 100,000; above that it comes from a periodic refresh and rank_as_of says which ledger. Credit class assets-holder: 10 × ceil(rows/100), at least one credit per started 64 KiB. While a large asset's rank is first computed the answer comes at once with rank null, rank_note and Retry-After, and is not charged. Publishable keys are not allowed.\n\n- Unknown or repeated query parameters return 400, so a typo or an unsupported filter never returns unfiltered data.",
         "parameters": [
           {
             "name": "asset",
@@ -1648,7 +1648,7 @@
           "Snapshots"
         ],
         "summary": "Start a snapshot job",
-        "description": "Starts a job that computes an address's holdings or an asset's holders at any past ledger from 63 on, including before bootstrap_ledger, from a history-archive checkpoint plus at most 63 replayed ledgers. Use it when an as_of_ledger read answers 409. The job runs in the background: poll `GET /snapshots/{id}` (the Location header). Holders results list at most the top 10,000 holders. An organization can have at most 5 jobs queued or running. Credit class assets-snapshot: 50 per job, charged on completion and released on failure. Publishable keys are not allowed.",
+        "description": "Starts a job that computes an address's holdings or an asset's holders at any past ledger from 63 on, including before bootstrap_ledger, from a history-archive checkpoint plus at most 63 replayed ledgers. Use it when an as_of_ledger read answers 409. The job runs in the background: poll `GET /snapshots/{id}` (the Location header). Holders results list at most the top 10,000 holders. An organization can have at most 5 jobs queued or running. Credit class assets-snapshot: 250 per job, charged on completion and released on failure. Publishable keys are not allowed.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -2133,11 +2133,14 @@
           },
           "code": {
             "type": "string",
-            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): monthly credit quota exhausted on a hard-capped plan. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Assets): as_of_ledger is not answered from the balance history; start a snapshot job (POST /snapshots) or retry later. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate, concurrency or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
+            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; Activity, Assets and RPC): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. plan_upgrade_required: 402 (Mainnet Activity): the plan does not include this feature (contract-event topic search and the `/activity` feed on Free); upgrade to Starter or higher. Testnet is open to every plan. history_out_of_plan: 402 (Mainnet Activity): the requested history (since_ledger, cursor, pinned snapshot or transaction) is older than the plan's history reach; the message names the first readable ledger. Start there or upgrade. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Assets): as_of_ledger is not answered from the balance history; start a snapshot job (POST /snapshots) or retry later. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. concurrency_limited: 429 (Activity, both networks): the organization already runs its plan's parallel Activity queries (max_concurrent_queries in /v1/plans); retry after Retry-After (1) seconds, or run fewer reads at once. Not charged. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
             "enum": [
               "invalid_request",
               "unauthorized",
               "payment_required",
+              "card_required",
+              "plan_upgrade_required",
+              "history_out_of_plan",
               "forbidden",
               "not_found",
               "topic_search_disabled",
@@ -2149,6 +2152,7 @@
               "response_too_large",
               "precondition_required",
               "rate_limited",
+              "concurrency_limited",
               "internal_error",
               "not_implemented",
               "busy",
@@ -4265,16 +4269,29 @@
         }
       },
       "HTTP402": {
-        "description": "Mainnet only: the plan's monthly credits are used up on a hard-capped plan (Free; code payment_required). Upgrade, or wait for the next period. Testnet requests cost no credits, so Testnet never answers 402.",
+        "description": "Mainnet only: the plan does not cover this request. payment_required: the workspace has used its plan's monthly credits (Enterprise is unlimited). On Activity also history_out_of_plan (older than the plan's history reach) and plan_upgrade_required (topic search or the `/activity` feed on Free). card_required: a Free workspace has not verified a card yet; save one on the [Billing page](https://app.lumeus.dev/billing) (never charged). Upgrade on the [Plans page](https://app.lumeus.dev/plans), or wait for the next period. Testnet never answers 402.",
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
             },
-            "example": {
-              "code": "payment_required",
-              "error": "monthly credit quota exhausted - top up credits or upgrade your plan",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            "examples": {
+              "Mainnet monthly credits used up": {
+                "summary": "Mainnet monthly credits used up",
+                "value": {
+                  "code": "payment_required",
+                  "error": "monthly credits used up - upgrade your plan at https://app.lumeus.dev/plans or contact hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Free plan without a verified card": {
+                "summary": "Free plan without a verified card",
+                "value": {
+                  "code": "card_required",
+                  "error": "verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
             }
           }
         },
@@ -4387,7 +4404,7 @@
         }
       },
       "HTTP429": {
-        "description": "A rate or concurrency limit was reached, or on Testnet the organization's daily Testnet request cap (10,000 requests a day across Activity, Assets and RPC); the code is rate_limited for both. Wait Retry-After seconds. A rate_limited answer whose Retry-After is greater than 60 is the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. A refused request costs nothing and does not count toward the cap.",
+        "description": "A rate or concurrency limit was reached (on Activity, the plan's parallel query cap answers concurrency_limited with Retry-After 1, on both networks), or on Testnet the organization's daily Testnet request cap (10,000 requests a day across Activity, Assets and RPC); the code is rate_limited for both. Wait Retry-After seconds. A rate_limited answer whose Retry-After is greater than 60 is the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. A refused request costs nothing and does not count toward the cap.",
         "content": {
           "application/json": {
             "schema": {

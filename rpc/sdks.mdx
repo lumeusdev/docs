@@ -198,8 +198,9 @@ What each SDK gives you for the common ones (checked with JS 17.3.0, Python
 | `request_id` | `e.response.data.error.request_id` | Not exposed | In the error text |
 | `Retry-After` | `e.response.headers.get("retry-after")` | Not exposed: back off a few seconds | In the error text |
 
-- **`402 payment_required`:** Mainnet credits are used up on a plan with a hard
-  cap. Do not retry; see [billing](/guides/billing).
+- **`402 payment_required`:** the plan's monthly Mainnet credits are used up.
+  Do not retry; [upgrade](https://app.lumeus.dev/plans) or wait for the next
+  period (see [billing](/guides/billing)).
 - **`429 rate_limited`:** retry after `Retry-After`. When the message is "daily
   Testnet request cap of 10000 reached; resets at 00:00 UTC", `Retry-After`
   counts down to midnight UTC: stop instead of retrying.

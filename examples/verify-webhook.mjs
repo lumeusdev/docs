@@ -6,7 +6,8 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 //
 // rawBody   the request body as a Buffer, exactly as received (before JSON parsing)
 // headers   a plain object with lower-case names (node:http) or a Fetch Headers object
-// secrets   the subscription's whsec_ secrets; pass both during a key rotation
+// secrets   the subscription's whsec_ secrets; pass both during a key rotation.
+//           Each must be the full secret ("whsec_" + 64 hex characters).
 //
 // It checks the body signature (X-Webhook-Signature or X-Webhook-Next-Signature),
 // the timestamp (default tolerance 300 s) and the signed delivery context
@@ -19,7 +20,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 // code, never the headers, secrets or payload. Store the event before you
 // return 2xx.
 export function verifyWebhook({ rawBody, headers, secrets, now = Date.now(), toleranceSeconds = 300, maxBytes = 1 << 20, requireContext = true }) {
-  if (!Buffer.isBuffer(rawBody) || rawBody.length > maxBytes || !Array.isArray(secrets) || !secrets.length || secrets.some(s => typeof s !== 'string' || !s)) throw new Error('invalid_verifier_input');
+  if (!Buffer.isBuffer(rawBody) || rawBody.length > maxBytes || !Array.isArray(secrets) || !secrets.length || !Array.from(secrets).every(s => typeof s === 'string' && /^whsec_[0-9a-f]{64}$/.test(s))) throw new Error('invalid_verifier_input');
   const get = name => {
     const value = typeof headers.get === 'function' ? headers.get(name) : headers[name.toLowerCase()];
     if (value == null) return '';

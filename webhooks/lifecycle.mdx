@@ -61,8 +61,8 @@ paid one.
 | `active` | Matching and delivering |
 | `activating` | Created or resumed, not matching yet |
 | `paused_by_user` | You paused it |
-| `paused_by_funding` | The Free daily quota is used up, or the plan no longer includes the endpoint |
-| `deleted` | Deleted. It is kept for reference and never delivers again |
+| `paused_by_funding` | The Free daily quota or the plan's monthly credits are used up, or the plan no longer includes the endpoint |
+| `deleted` | Deleted. It never delivers again and is kept for reference for at least 90 days |
 
 ## Version and request headers
 
@@ -145,6 +145,12 @@ old target or filters:
 | --- | --- |
 | `target_url` | Required. Without it: `400` |
 | `account`, `asset`, `contract_addr` or `event_types` only | Optional, default `drain_old` |
+
+A filter change must leave the endpoint at least one of `addresses`,
+`account`, `asset` and `contract_addr` (otherwise `402`
+`plan_upgrade_required`, except on
+Enterprise). Endpoints created without any of them before this rule keep
+working, and you can still rename, retarget, pause, resume or delete them.
 | Neither (for example only `name` or `state`) | Not allowed: `400` |
 
 Move to a new receiver and drop what is queued for the old one:
@@ -175,8 +181,44 @@ curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION
 The new configuration applies from the ledger after the returned
 `effective_checkpoint`. New filters are validated as on create: invalid values
 return `400`, and likely typos in `event_types` add a `warnings` array. A PATCH
-that changes nothing returns `200` with the same version, and an empty body
-returns `400`.
+that changes nothing, such as pausing a paused endpoint, returns `200` with the
+same version and stores nothing; an empty body returns `400`.
+
+## Watch a list of addresses
+
+One endpoint watches up to 1,000 addresses. Create it with `addresses`
+instead of `account`, then add and remove addresses as your users come and
+go. The endpoint keeps its ID, signing secret and delivery history.
+
+```bash
+export NEW_USER='GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR'
+
+curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/addresses" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq -n --arg user "$NEW_USER" '{add:[$user]}')"
+```
+
+The response holds the endpoint with its sorted `addresses` list,
+`address_count`, and how many entries were `added` and `removed`.
+
+- `PATCH /v1/subscriptions/{id}/addresses` takes `add` and `remove` lists
+  (each up to 1,000 addresses; `remove` applies first). Adding an address that
+  is already watched, or removing one that is not, changes nothing, so retries
+  and concurrent requests are safe without `If-Match` or `Idempotency-Key`.
+- `PUT /v1/subscriptions/{id}/addresses` with `{"addresses": [...]}` replaces
+  the whole list. Send `If-Match` with the ETag if another process may edit
+  the list at the same time (`412` when it changed).
+- A change applies from the next ledger; deliveries already queued still go
+  out. The response's ETag carries the new version.
+- Limits: `409` when the endpoint would watch more than 1,000 addresses, and
+  `402` (`plan_upgrade_required`) when your endpoints on this network would pass your plan's
+  watched-address allowance. Removing every address from an endpoint that has
+  no `asset` or `contract_addr` returns `402` (`plan_upgrade_required`) unless
+  your plan is Enterprise.
+
+`GET /v1/subscriptions/{id}` returns the full list; `GET /v1/subscriptions`
+returns only `address_count` for each endpoint.
 
 ## Rotate a signing key
 
@@ -211,6 +253,9 @@ curl --fail-with-body -sS -X POST "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_
   -H "If-Match: $(etag)" \
   -H "Idempotency-Key: $(uuidgen)"
 ```
+
+With no previous key to revoke, the call returns `200` with the same version
+and changes nothing.
 
 ## Delete
 
@@ -250,10 +295,18 @@ returns `409`.
 | Requests per organization | Limit |
 | --- | --- |
 | Reads | 120 per minute |
-| Creates, updates and rotations | 30 per minute |
-| Pause, delete and key revocation | 30 per minute, counted separately so you can always stop an endpoint |
+| Creates and updates | 30 per minute |
+| Pause, delete, signing-key rotation and revocation | 30 per minute, counted separately so you can always stop an endpoint or replace a key, plus 5 more each minute that other organizations' traffic never uses up |
 | Test deliveries | 12 per hour |
 | Concurrent management requests | 8 |
+
+Each organization also keeps the results of its last 90 days of changes, up to
+8,192 pause, delete and signing-key results and 8,192 other results per
+network. Past that, that kind of change returns `429` until older results
+expire. Other organizations' changes never count against yours. A Free
+organization can delete and recreate its endpoint up to 24 times a day; past
+that, create returns `429` with `Retry-After` set to when the oldest of those
+recreations is a day old.
 
 Over a limit you get `429` with `RateLimit` headers. See
 [Rate limits](/guides/rate-limits) and [Errors](/guides/errors).

@@ -58,7 +58,7 @@ print(len(page["_embedded"]["records"]), page["range_complete"], page["_links"].
 The first page fixes `read_view.snapshot_ledger` for the whole walk, so new
 ledgers do not change the remaining pages. Then follow `_links.next` with the
 [pagination loop](/activity/pagination#page-through-a-range). On Mainnet a
-1000-record page costs 10 credits; Testnet requests are free.
+1000-record page costs 100 credits; Testnet requests are free.
 
 Account activity holds the account's token movements (`transfer`, `mint`,
 `burn`, `clawback`) and the fees it paid. Contract events that name the account

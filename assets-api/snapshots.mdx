@@ -130,7 +130,7 @@ it. History stores balances only, so at a past ledger:
   snapshot job.
 
 On Testnet, `as_of_ledger` reads are free (one request toward the daily Testnet
-cap each). The Mainnet weight is 5 credits per started 100 records.
+cap each). The Mainnet weight is 25 credits per started 100 records.
 
 ## Any past ledger: snapshot jobs
 
@@ -288,7 +288,7 @@ to 5 jobs queued or running.
 ### Credits
 
 On Testnet a job is free and counts as one request toward the daily Testnet
-cap. The Mainnet price is 50 credits, charged when the job completes and
+cap. The Mainnet price is 250 credits, charged when the job completes and
 released when it fails.
 Polling `GET /snapshots/{id}` is free. Publishable keys cannot start or read
 jobs.

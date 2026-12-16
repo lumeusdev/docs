@@ -135,7 +135,7 @@ The fields of `result` (stellar-rpc 29). Fields marked "Present only when it app
 | `events[].operationIndex` | integer | Zero-based operation index. |
 | `events[].transactionIndex` | integer | Zero-based transaction index in the ledger. |
 | `events[].txHash` | string | Hash of the transaction that emitted it. |
-| `events[].inSuccessfulContractCall` | boolean | Deprecated by stellar-rpc: false when the call that emitted it failed. |
+| `events[].inSuccessfulContractCall` | boolean | Deprecated by stellar-rpc and no longer returned since stellar-rpc 30: false when the call that emitted it failed. |
 | `events[].topic` | string[] | Base64 ScVal XDR topics. Present only when it applies. |
 | `events[].topicJson` | JSON[] | Decoded topics; only with xdrFormat json. |
 | `events[].value` | string | Base64 ScVal XDR event data. Present only when it applies. |

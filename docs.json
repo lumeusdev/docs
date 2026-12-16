@@ -283,7 +283,9 @@
                   "GET /v1/subscriptions",
                   "GET /v1/subscriptions/{id}",
                   "PATCH /v1/subscriptions/{id}",
-                  "DELETE /v1/subscriptions/{id}"
+                  "DELETE /v1/subscriptions/{id}",
+                  "PATCH /v1/subscriptions/{id}/addresses",
+                  "PUT /v1/subscriptions/{id}/addresses"
                 ]
               },
               {
@@ -426,7 +428,8 @@
                   "GET /v1/plans",
                   "GET /billing/status",
                   "POST /billing/checkout",
-                  "POST /billing/subscription",
+                  "POST /billing/card",
+                  "GET /billing/subscription",
                   "POST /billing/portal",
                   "POST /billing/purchases",
                   "GET /billing/purchases/{id}"
@@ -436,7 +439,10 @@
                 "group": "Retired",
                 "expanded": false,
                 "pages": [
-                  "POST /billing/topup"
+                  "POST /billing/topup",
+                  "POST /billing/subscription",
+                  "POST /billing/subscription/preview",
+                  "POST /billing/subscription/resume"
                 ]
               }
             ]

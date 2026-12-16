@@ -3,7 +3,7 @@
   "info": {
     "title": "Lumeus Webhooks API",
     "version": "2026-09-15",
-    "description": "Lumeus Webhooks API on Stellar. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Scale plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet webhook deliveries cost no credits. A Free organization gets one Testnet endpoint with up to 1,000 deliveries a day. On paid plans each delivered Mainnet event costs 1 credit from the monthly balance. Calls to this management API are not charged. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer whk_…`, a webhook key from the dashboard. Webhook keys belong to one network, so pick the server that matches the key. `lum_` API keys are not accepted here (401).\n- **Headers.** Every response carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON with a machine-readable code (see [errors](/guides/errors)). A path with an empty, `.` or `..` segment answers 400 invalid_request, a trailing slash answers 404 not_found, and a method the path does not accept answers 405 with an Allow header.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Operation-Id, X-Lumeus-Idempotency and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
+    "description": "Lumeus Webhooks API on Stellar. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Business plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet webhook deliveries cost no credits. A Free organization gets one Testnet endpoint with up to 1,000 deliveries a day. On paid plans each delivered Mainnet event costs 5 credits from the monthly balance; retries are free. Calls to this management API are not charged. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer whk_…`, a webhook key from the dashboard. Webhook keys belong to one network, so pick the server that matches the key. `lum_` API keys are not accepted here (401).\n- **Headers.** Every response carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON with a machine-readable code (see [errors](/guides/errors)). A path with an empty, `.` or `..` segment answers 400 invalid_request, a trailing slash answers 404 not_found, and a method the path does not accept answers 405 with an Allow header.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Operation-Id, X-Lumeus-Idempotency and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
     "license": {
       "name": "Lumeus API contract"
     }
@@ -378,7 +378,7 @@
           "Subscriptions"
         ],
         "summary": "Create a subscription",
-        "description": "Creates a webhook endpoint that receives a signed POST for every event its filters match, and returns it with its `hmac_secret`. Save the secret: only this response shows it, and you need it to verify signatures. The endpoint is active at once and receives events from the ledger after `activation_checkpoint`.\n\n- **Free plan:** one Testnet endpoint; deliveries cost no credits and are capped at 1,000 per organization per UTC day (later matches become free_quota_exhausted coverage gaps). Mainnet needs a paid plan.\n- **Paid plans:** 10 (Starter), 50 (Growth), 250 (Scale) or 1,000 (Enterprise) endpoints per network. Testnet deliveries are free; each delivered Mainnet event costs 1 credit.\n- **Retries:** resend the same Idempotency-Key and body to get the existing endpoint (200, without the secret); the same key with another body returns 409.\n- **Payloads:** token_transfer, contract_event, balance.changed and webhook.test bodies and the signed headers are in the `delivery` callback of this operation and on [Receive webhooks](/webhooks/receive).",
+        "description": "Creates a webhook endpoint that receives a signed POST for every event its filters match, and returns it with its `hmac_secret`. Save the secret: only this response shows it, and you need it to verify signatures. The endpoint is active at once and receives events from the ledger after `activation_checkpoint`.\n\n- **Selectors:** set at least one of addresses (or account), asset and contract_addr. An endpoint without any of them receives every event on the network and needs the Enterprise plan (402 plan_upgrade_required otherwise); event_types alone is not a selector. Existing endpoints without a selector keep working.\n- **Watched addresses:** up to 1,000 per endpoint, and the plan's max_watched_addresses across the organization's endpoints on this network (402 plan_upgrade_required when a request would pass it).\n- **Free plan:** one Testnet endpoint; deliveries cost no credits and are capped at 1,000 per organization per UTC day (later matches become free_quota_exhausted coverage gaps). Mainnet needs a paid plan.\n- **Paid plans:** 3 (Starter), 25 (Growth) or unlimited (Enterprise) endpoints per network, with 100, 10,000 or unlimited watched addresses across them (1,000 per endpoint). Testnet deliveries are free; each delivered Mainnet event costs 5 credits. Only Enterprise endpoints may omit every filter.\n- **Retries:** resend the same Idempotency-Key and body to get the existing endpoint (200, without the secret); the same key with another body returns 409.\n- **Payloads:** token_transfer, contract_event, balance.changed and webhook.test bodies and the signed headers are in the `delivery` callback of this operation and on [Receive webhooks](/webhooks/receive).",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -565,6 +565,9 @@
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
+          },
+          "402": {
+            "$ref": "#/components/responses/HTTP402"
           },
           "403": {
             "$ref": "#/components/responses/HTTP403_2"
@@ -1545,6 +1548,382 @@
         ]
       }
     },
+    "/v1/subscriptions/{id}/addresses": {
+      "patch": {
+        "operationId": "addOrRemoveWatchedAddresses",
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Add or remove watched addresses",
+        "description": "Adds and removes watched addresses of an endpoint (remove first, then add), up to 1,000 of each per request. The endpoint keeps its id, signing secret, state and delivery history. A change that alters the list increments version and applies from the next ledger; deliveries already queued still go out. Limits: 1,000 addresses per endpoint (409 when a change would pass it) and the plan's max_watched_addresses across the organization's endpoints on this network (402 plan_upgrade_required). A change that would leave the endpoint without any selector (no addresses, account, asset or contract_addr) answers 402 plan_upgrade_required unless the plan is Enterprise. Idempotency-Key is not needed: repeating a request has the same effect.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Endpoint (subscription) ID from `POST /v1/subscriptions` or `GET /v1/subscriptions`. The example ID is a placeholder and answers 404: use your own.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000000",
+              "x-default": "00000000-0000-4000-8000-000000000000"
+            },
+            "example": "00000000-0000-4000-8000-000000000000"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional. When sent, the ETag from `GET /v1/subscriptions/{id}`; a stale version returns 412. Adding a present address or removing an absent one changes nothing, so concurrent edits are safe without it.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(W/)?\"[1-9][0-9]*\"$",
+              "example": "\"1\""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressPatch"
+              },
+              "example": {
+                "add": [
+                  "GAEREGZEFU3D6SCRLJRWY5L6Q6IJTIVLWS64NT6Y4HVPH7AFBYLSBTQ5"
+                ],
+                "remove": [
+                  "GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The endpoint with its new list, and its version in the ETag header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressChangeResult"
+                },
+                "example": {
+                  "subscription": {
+                    "id": "00000000-0000-4000-8000-000000000000",
+                    "name": "wallet users",
+                    "target_url": "https://example.com/webhooks",
+                    "addresses": [
+                      "GAEREGZEFU3D6SCRLJRWY5L6Q6IJTIVLWS64NT6Y4HVPH7AFBYLSBTQ5",
+                      "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR"
+                    ],
+                    "address_count": 2,
+                    "event_types": [
+                      "transfer"
+                    ],
+                    "active": true,
+                    "created_at": "2026-11-03T09:15:04Z",
+                    "admission_protocol": 2,
+                    "version": 3,
+                    "desired_state": "active",
+                    "effective_state": "active",
+                    "slot_state": "sponsored",
+                    "sponsored": true,
+                    "metered": false,
+                    "signing_version": 1,
+                    "generation": "testnet-2025-12-18-v2",
+                    "activation_checkpoint": 5331500,
+                    "effective_checkpoint": 5331620,
+                    "last_scanned_ledger": 5331620,
+                    "last_fully_admitted_ledger": 5331620
+                  },
+                  "added": 1,
+                  "removed": 1
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[0-9a-f]{24}$"
+                }
+              },
+              "RateLimit-Limit": {
+                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Whole requests left in the bucket after this one.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the bucket is full again.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "ETag": {
+                "description": "Quoted subscription version.",
+                "schema": {
+                  "type": "string",
+                  "example": "\"1\""
+                }
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HTTP400_8"
+          },
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "402": {
+            "$ref": "#/components/responses/HTTP402_2"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403"
+          },
+          "404": {
+            "$ref": "#/components/responses/HTTP404_2"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405_5"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409_3"
+          },
+          "410": {
+            "$ref": "#/components/responses/HTTP410_2"
+          },
+          "412": {
+            "$ref": "#/components/responses/HTTP412"
+          },
+          "413": {
+            "$ref": "#/components/responses/HTTP413"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503_3"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "# Use a subscription id from POST or GET /v1/subscriptions; the placeholder answers 404.\ncurl --fail-with-body -sS -X PATCH 'https://webhooks-testnet.lumeus.dev/v1/subscriptions/00000000-0000-4000-8000-000000000000/addresses' \\\n  -H \"Authorization: Bearer $LUMEUS_WEBHOOK_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"add\":[\"GAEREGZEFU3D6SCRLJRWY5L6Q6IJTIVLWS64NT6Y4HVPH7AFBYLSBTQ5\"],\"remove\":[\"GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC\"]}'"
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\n// Use a subscription id from POST or GET /v1/subscriptions; the placeholder answers 404.\nconst res = await fetch('https://webhooks-testnet.lumeus.dev/v1/subscriptions/00000000-0000-4000-8000-000000000000/addresses', {\n  method: 'PATCH',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_WEBHOOK_KEY}`,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify({\n    \"add\": [\n      \"GAEREGZEFU3D6SCRLJRWY5L6Q6IJTIVLWS64NT6Y4HVPH7AFBYLSBTQ5\"\n    ],\n    \"remove\": [\n      \"GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC\"\n    ]\n  }),\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "# Use a subscription id from POST or GET /v1/subscriptions; the placeholder answers 404.\nimport json\nimport os\n\nimport requests\n\nres = requests.patch(\n    \"https://webhooks-testnet.lumeus.dev/v1/subscriptions/00000000-0000-4000-8000-000000000000/addresses\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_WEBHOOK_KEY']}\"},\n    json={\n        \"add\": [\n            \"GAEREGZEFU3D6SCRLJRWY5L6Q6IJTIVLWS64NT6Y4HVPH7AFBYLSBTQ5\"\n        ],\n        \"remove\": [\n            \"GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC\"\n        ]\n    },\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "replaceWatchedAddresses",
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Replace watched addresses",
+        "description": "Replaces an endpoint's watched address list with the given set (at most 1,000). The endpoint keeps its id, signing secret, state and delivery history. A change that alters the list increments version and applies from the next ledger; deliveries already queued still go out. Limits: 1,000 addresses per endpoint (409 when a change would pass it) and the plan's max_watched_addresses across the organization's endpoints on this network (402 plan_upgrade_required). A change that would leave the endpoint without any selector (no addresses, account, asset or contract_addr) answers 402 plan_upgrade_required unless the plan is Enterprise. Idempotency-Key is not needed: repeating a request has the same effect.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Endpoint (subscription) ID from `POST /v1/subscriptions` or `GET /v1/subscriptions`. The example ID is a placeholder and answers 404: use your own.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000000",
+              "x-default": "00000000-0000-4000-8000-000000000000"
+            },
+            "example": "00000000-0000-4000-8000-000000000000"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Optional. When sent, the ETag from `GET /v1/subscriptions/{id}`; a stale version returns 412. Adding a present address or removing an absent one changes nothing, so concurrent edits are safe without it.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(W/)?\"[1-9][0-9]*\"$",
+              "example": "\"1\""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressReplace"
+              },
+              "example": {
+                "addresses": [
+                  "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR",
+                  "GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The endpoint with its new list, and its version in the ETag header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressChangeResult"
+                },
+                "example": {
+                  "subscription": {
+                    "id": "00000000-0000-4000-8000-000000000000",
+                    "name": "wallet users",
+                    "target_url": "https://example.com/webhooks",
+                    "addresses": [
+                      "GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC",
+                      "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR"
+                    ],
+                    "address_count": 2,
+                    "event_types": [
+                      "transfer"
+                    ],
+                    "active": true,
+                    "created_at": "2026-11-03T09:15:04Z",
+                    "admission_protocol": 2,
+                    "version": 4,
+                    "desired_state": "active",
+                    "effective_state": "active",
+                    "slot_state": "sponsored",
+                    "sponsored": true,
+                    "metered": false,
+                    "signing_version": 1,
+                    "generation": "testnet-2025-12-18-v2",
+                    "activation_checkpoint": 5331500,
+                    "effective_checkpoint": 5331620,
+                    "last_scanned_ledger": 5331620,
+                    "last_fully_admitted_ledger": 5331620
+                  },
+                  "added": 1,
+                  "removed": 1
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[0-9a-f]{24}$"
+                }
+              },
+              "RateLimit-Limit": {
+                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Whole requests left in the bucket after this one.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the bucket is full again.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "ETag": {
+                "description": "Quoted subscription version.",
+                "schema": {
+                  "type": "string",
+                  "example": "\"1\""
+                }
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HTTP400_9"
+          },
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "402": {
+            "$ref": "#/components/responses/HTTP402_2"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403"
+          },
+          "404": {
+            "$ref": "#/components/responses/HTTP404_2"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405_5"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409_3"
+          },
+          "410": {
+            "$ref": "#/components/responses/HTTP410_2"
+          },
+          "412": {
+            "$ref": "#/components/responses/HTTP412"
+          },
+          "413": {
+            "$ref": "#/components/responses/HTTP413"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503_3"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "# Use a subscription id from POST or GET /v1/subscriptions; the placeholder answers 404.\ncurl --fail-with-body -sS -X PUT 'https://webhooks-testnet.lumeus.dev/v1/subscriptions/00000000-0000-4000-8000-000000000000/addresses' \\\n  -H \"Authorization: Bearer $LUMEUS_WEBHOOK_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"addresses\":[\"GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR\",\"GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC\"]}'"
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\n// Use a subscription id from POST or GET /v1/subscriptions; the placeholder answers 404.\nconst res = await fetch('https://webhooks-testnet.lumeus.dev/v1/subscriptions/00000000-0000-4000-8000-000000000000/addresses', {\n  method: 'PUT',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_WEBHOOK_KEY}`,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify({\n    \"addresses\": [\n      \"GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR\",\n      \"GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC\"\n    ]\n  }),\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "# Use a subscription id from POST or GET /v1/subscriptions; the placeholder answers 404.\nimport json\nimport os\n\nimport requests\n\nres = requests.put(\n    \"https://webhooks-testnet.lumeus.dev/v1/subscriptions/00000000-0000-4000-8000-000000000000/addresses\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_WEBHOOK_KEY']}\"},\n    json={\n        \"addresses\": [\n            \"GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR\",\n            \"GADQ4FI4EMVDCOB7IZGVIW3CNFYHO7UFRSJZVINIV63L3RGL2LM6BWHC\"\n        ]\n    },\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
+          }
+        ]
+      }
+    },
     "/v1/subscriptions/{id}/coverage": {
       "get": {
         "operationId": "getCoverageGaps",
@@ -1660,7 +2039,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_5"
+            "$ref": "#/components/responses/HTTP405_6"
           },
           "429": {
             "$ref": "#/components/responses/HTTP429"
@@ -1818,7 +2197,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/HTTP400_8"
+            "$ref": "#/components/responses/HTTP400_10"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
@@ -1830,7 +2209,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_6"
+            "$ref": "#/components/responses/HTTP405_7"
           },
           "429": {
             "$ref": "#/components/responses/HTTP429"
@@ -2012,10 +2391,10 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_7"
+            "$ref": "#/components/responses/HTTP405_8"
           },
           "409": {
-            "$ref": "#/components/responses/HTTP409_3"
+            "$ref": "#/components/responses/HTTP409_4"
           },
           "410": {
             "$ref": "#/components/responses/HTTP410_2"
@@ -2140,7 +2519,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/HTTP400_9"
+            "$ref": "#/components/responses/HTTP400_11"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
@@ -2152,7 +2531,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_8"
+            "$ref": "#/components/responses/HTTP405_9"
           },
           "429": {
             "$ref": "#/components/responses/HTTP429"
@@ -2289,10 +2668,10 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_9"
+            "$ref": "#/components/responses/HTTP405_10"
           },
           "409": {
-            "$ref": "#/components/responses/HTTP409_4"
+            "$ref": "#/components/responses/HTTP409_5"
           },
           "410": {
             "$ref": "#/components/responses/HTTP410_2"
@@ -2438,7 +2817,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_10"
+            "$ref": "#/components/responses/HTTP405_11"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_2"
@@ -2595,7 +2974,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/HTTP400_10"
+            "$ref": "#/components/responses/HTTP400_12"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
@@ -2607,7 +2986,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_11"
+            "$ref": "#/components/responses/HTTP405_12"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_2"
@@ -2902,7 +3281,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_12"
+            "$ref": "#/components/responses/HTTP405_13"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_2"
@@ -3068,7 +3447,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/HTTP400_10"
+            "$ref": "#/components/responses/HTTP400_12"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
@@ -3080,7 +3459,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_13"
+            "$ref": "#/components/responses/HTTP405_14"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_2"
@@ -3434,7 +3813,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_14"
+            "$ref": "#/components/responses/HTTP405_15"
           },
           "409": {
             "$ref": "#/components/responses/HTTP409_2"
@@ -3587,7 +3966,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/HTTP400_11"
+            "$ref": "#/components/responses/HTTP400_13"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
@@ -3599,7 +3978,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_15"
+            "$ref": "#/components/responses/HTTP405_16"
           },
           "429": {
             "$ref": "#/components/responses/HTTP429"
@@ -3735,7 +4114,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/HTTP400_11"
+            "$ref": "#/components/responses/HTTP400_13"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401"
@@ -3747,7 +4126,7 @@
             "$ref": "#/components/responses/HTTP404_2"
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_15"
+            "$ref": "#/components/responses/HTTP405_16"
           },
           "429": {
             "$ref": "#/components/responses/HTTP429"
@@ -3821,7 +4200,7 @@
             }
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_16"
+            "$ref": "#/components/responses/HTTP405_17"
           },
           "503": {
             "$ref": "#/components/responses/HTTP503_4"
@@ -3920,11 +4299,14 @@
           },
           "code": {
             "type": "string",
-            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): monthly credit quota exhausted on a hard-capped plan. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Assets): as_of_ledger is not answered from the balance history; start a snapshot job (POST /snapshots) or retry later. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate, concurrency or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
+            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; Activity, Assets and RPC): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. plan_upgrade_required: 402 (Mainnet Activity): the plan does not include this feature (contract-event topic search and the `/activity` feed on Free); upgrade to Starter or higher. Testnet is open to every plan. history_out_of_plan: 402 (Mainnet Activity): the requested history (since_ledger, cursor, pinned snapshot or transaction) is older than the plan's history reach; the message names the first readable ledger. Start there or upgrade. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Assets): as_of_ledger is not answered from the balance history; start a snapshot job (POST /snapshots) or retry later. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. concurrency_limited: 429 (Activity, both networks): the organization already runs its plan's parallel Activity queries (max_concurrent_queries in /v1/plans); retry after Retry-After (1) seconds, or run fewer reads at once. Not charged. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
             "enum": [
               "invalid_request",
               "unauthorized",
               "payment_required",
+              "card_required",
+              "plan_upgrade_required",
+              "history_out_of_plan",
               "forbidden",
               "not_found",
               "topic_search_disabled",
@@ -3936,6 +4318,7 @@
               "response_too_large",
               "precondition_required",
               "rate_limited",
+              "concurrency_limited",
               "internal_error",
               "not_implemented",
               "busy",
@@ -4135,7 +4518,17 @@
           },
           "account": {
             "type": "string",
-            "description": "Checksum-valid G/M/C/B/L StrKey."
+            "description": "One watched address: a checksum-valid G/M/C/B/L StrKey. Shorthand for a one-entry addresses list; send account or addresses, not both (400)."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 56,
+              "maxLength": 69
+            },
+            "maxItems": 1000,
+            "description": "Watched addresses, up to 1,000 checksum-valid G/M/C/B/L StrKeys. An event matches when any of them is its from, to, to_muxed or issuer address (the holder of a balance.changed event). Duplicates are dropped and the list is stored sorted. Every watched address (each endpoint's account and addresses) counts toward the plan's max_watched_addresses on this network (`GET /v1/plans`); edit the list later with `PATCH` or `PUT /v1/subscriptions/{id}/addresses`."
           },
           "asset": {
             "type": "string",
@@ -4184,6 +4577,17 @@
           "account": {
             "type": "string",
             "description": "Account filter, when set."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Watched addresses, sorted. Returned by `GET /v1/subscriptions/{id}`, create and the address routes; absent when the list is empty and in list responses (use address_count)."
+          },
+          "address_count": {
+            "type": "integer",
+            "description": "Number of watched addresses in addresses (the account filter is not counted)."
           },
           "asset": {
             "type": "string",
@@ -4234,7 +4638,7 @@
           },
           "metered": {
             "type": "boolean",
-            "description": "True for a paid-plan endpoint: every delivered Mainnet event costs the catalog webhook credit weight (1 credit) from the organization's monthly balance. Testnet deliveries, and failed, cancelled and expired deliveries, cost nothing. Replays are not yet available for paid endpoints."
+            "description": "True for a paid-plan endpoint: every delivered Mainnet event costs the catalog webhook credit weight (5 credits) from the organization's monthly credits. When the credits are used up, the endpoint pauses (plan_not_entitled coverage gaps) until the next period or an upgrade. Testnet deliveries, and failed, cancelled and expired deliveries, cost nothing. Replays are not yet available for paid endpoints."
           },
           "signing_version": {
             "type": "integer",
@@ -4381,6 +4785,73 @@
           }
         },
         "additionalProperties": false
+      },
+      "AddressReplace": {
+        "type": "object",
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 56,
+              "maxLength": 69
+            },
+            "maxItems": 1000,
+            "description": "The complete new list; an empty list clears it."
+          }
+        },
+        "required": [
+          "addresses"
+        ],
+        "additionalProperties": false
+      },
+      "AddressPatch": {
+        "type": "object",
+        "properties": {
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 56,
+              "maxLength": 69
+            },
+            "maxItems": 1000,
+            "description": "Addresses to add; present ones are skipped."
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 56,
+              "maxLength": 69
+            },
+            "maxItems": 1000,
+            "description": "Addresses to remove; absent ones are skipped. Applied before add."
+          }
+        },
+        "additionalProperties": false,
+        "description": "At least one of add and remove, non-empty. An address in both answers 400."
+      },
+      "AddressChangeResult": {
+        "type": "object",
+        "properties": {
+          "subscription": {
+            "$ref": "#/components/schemas/Subscription"
+          },
+          "added": {
+            "type": "integer",
+            "description": "Addresses added by this request."
+          },
+          "removed": {
+            "type": "integer",
+            "description": "Addresses removed by this request."
+          }
+        },
+        "required": [
+          "subscription",
+          "added",
+          "removed"
+        ]
       },
       "ControlResult": {
         "type": "object",
@@ -4669,7 +5140,7 @@
                 },
                 "reason": {
                   "type": "string",
-                  "description": "For example paused_by_user, awaiting_activation, funding_exhausted, payload_or_policy_limit (more than 4,096 matches in one ledger, or an oversized event), free_quota_exhausted (free Testnet daily cap), free_webhooks_disabled, plan_not_entitled (paid endpoint while the organization is not on a paid plan), paid_webhooks_disabled or multiple_causes."
+                  "description": "For example paused_by_user, awaiting_activation, funding_exhausted, payload_or_policy_limit (more than 4,096 matches in one ledger, or an oversized event), free_quota_exhausted (free Testnet daily cap), free_webhooks_disabled, plan_not_entitled (paid endpoint while the organization is not on a paid plan or has used its monthly credits), paid_webhooks_disabled or multiple_causes."
                 },
                 "approximate": {
                   "type": "boolean"
@@ -5422,6 +5893,51 @@
           }
         }
       },
+      "HTTP402": {
+        "description": "Mainnet only: the plan does not cover this request. payment_required: the workspace has used its plan's monthly credits (Enterprise is unlimited). On Activity also history_out_of_plan (older than the plan's history reach) and plan_upgrade_required (topic search or the `/activity` feed on Free). card_required: a Free workspace has not verified a card yet; save one on the [Billing page](https://app.lumeus.dev/billing) (never charged). Upgrade on the [Plans page](https://app.lumeus.dev/plans), or wait for the next period. Testnet never answers 402.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Free plan on Mainnet": {
+                "summary": "Free plan on Mainnet",
+                "value": {
+                  "code": "payment_required",
+                  "error": "Mainnet webhooks need a paid plan: the Free plan includes Testnet webhooks only; upgrade to Starter or Growth at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "No selector": {
+                "summary": "No selector",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "an endpoint must set at least one selector: addresses (or account), asset or contract_addr; endpoints that receive every event on the network are included in the Enterprise plan; upgrade at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Watched address allowance": {
+                "summary": "Watched address allowance",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "plan \"free\" allows 10 watched addresses across all webhook endpoints on this network; 9 are in use and this change adds 2; remove addresses or upgrade at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
       "HTTP403_2": {
         "description": "This key or account cannot call this route (code forbidden): for example a read-only key on a workspace route, or a publishable key on a route or from an origin it does not allow.",
         "content": {
@@ -5443,14 +5959,6 @@
                 "value": {
                   "code": "forbidden",
                   "error": "the Free plan includes one Testnet webhook endpoint; delete it or upgrade to a paid plan for more",
-                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-                }
-              },
-              "Free plan on Mainnet": {
-                "summary": "Free plan on Mainnet",
-                "value": {
-                  "code": "forbidden",
-                  "error": "free webhooks are available on Testnet only; upgrade to a paid plan to use Mainnet webhooks",
                   "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
                 }
               }
@@ -5828,6 +6336,80 @@
           }
         }
       },
+      "HTTP400_8": {
+        "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Invalid address": {
+                "summary": "Invalid address",
+                "value": {
+                  "code": "invalid_request",
+                  "error": "add[0] \"GNOPE\" is not a valid address; expected a checksummed G..., M..., C..., B..., or L... StrKey",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Empty change": {
+                "summary": "Empty change",
+                "value": {
+                  "code": "invalid_request",
+                  "error": "send add, remove or both, each a non-empty list of addresses",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP402_2": {
+        "description": "Mainnet only: the plan does not cover this request. payment_required: the workspace has used its plan's monthly credits (Enterprise is unlimited). On Activity also history_out_of_plan (older than the plan's history reach) and plan_upgrade_required (topic search or the `/activity` feed on Free). card_required: a Free workspace has not verified a card yet; save one on the [Billing page](https://app.lumeus.dev/billing) (never charged). Upgrade on the [Plans page](https://app.lumeus.dev/plans), or wait for the next period. Testnet never answers 402.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Watched address allowance": {
+                "summary": "Watched address allowance",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "plan \"free\" allows 10 watched addresses across all webhook endpoints on this network; 9 are in use and this change adds 2; remove addresses or upgrade at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "No selector left": {
+                "summary": "No selector left",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "an endpoint must set at least one selector: addresses (or account), asset or contract_addr; endpoints that receive every event on the network are included in the Enterprise plan; upgrade at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
       "HTTP405_5": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
@@ -5837,7 +6419,7 @@
             },
             "example": {
               "code": "method_not_allowed",
-              "error": "method POST is not allowed on /v1/subscriptions/00000000-0000-4000-8000-000000000000/coverage; allowed: GET, HEAD",
+              "error": "method POST is not allowed on /v1/subscriptions/00000000-0000-4000-8000-000000000000/addresses; allowed: PATCH, PUT",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
           }
@@ -5852,7 +6434,31 @@
           }
         }
       },
-      "HTTP400_8": {
+      "HTTP409_3": {
+        "description": "The request conflicts with the current state (code conflict).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "conflict",
+              "error": "an endpoint can watch at most 1000 addresses; it watches 999 and this change adds 2",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP400_9": {
         "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
         "content": {
           "application/json": {
@@ -5861,7 +6467,7 @@
             },
             "example": {
               "code": "invalid_request",
-              "error": "before must be a positive delivery id",
+              "error": "addresses lists 1001 entries; at most 1000 are allowed per request and per endpoint",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
           }
@@ -5885,7 +6491,31 @@
             },
             "example": {
               "code": "method_not_allowed",
-              "error": "method POST is not allowed on /v1/subscriptions/00000000-0000-4000-8000-000000000000/deliveries; allowed: GET, HEAD",
+              "error": "method POST is not allowed on /v1/subscriptions/00000000-0000-4000-8000-000000000000/coverage; allowed: GET, HEAD",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP400_10": {
+        "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "invalid_request",
+              "error": "before must be a positive delivery id",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
           }
@@ -5909,6 +6539,30 @@
             },
             "example": {
               "code": "method_not_allowed",
+              "error": "method POST is not allowed on /v1/subscriptions/00000000-0000-4000-8000-000000000000/deliveries; allowed: GET, HEAD",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          }
+        }
+      },
+      "HTTP405_8": {
+        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "method_not_allowed",
               "error": "method GET is not allowed on /v1/subscriptions/00000000-0000-4000-8000-000000000000/tests; allowed: POST",
               "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
             }
@@ -5924,7 +6578,7 @@
           }
         }
       },
-      "HTTP409_3": {
+      "HTTP409_4": {
         "description": "code conflict: the endpoint is not active or paused, or the Idempotency-Key was used with another version. While the endpoint is activating the answer carries Retry-After 5 and the message `endpoint is still activating; retry in 5 seconds, or once GET /v1/subscriptions/{id} shows effective_state active`.",
         "content": {
           "application/json": {
@@ -5954,7 +6608,7 @@
           }
         }
       },
-      "HTTP400_9": {
+      "HTTP400_11": {
         "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
         "content": {
           "application/json": {
@@ -5978,7 +6632,7 @@
           }
         }
       },
-      "HTTP405_8": {
+      "HTTP405_9": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6002,7 +6656,7 @@
           }
         }
       },
-      "HTTP405_9": {
+      "HTTP405_10": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6026,7 +6680,7 @@
           }
         }
       },
-      "HTTP409_4": {
+      "HTTP409_5": {
         "description": "The request conflicts with the current state (code conflict).",
         "content": {
           "application/json": {
@@ -6050,7 +6704,7 @@
           }
         }
       },
-      "HTTP405_10": {
+      "HTTP405_11": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6074,7 +6728,7 @@
           }
         }
       },
-      "HTTP400_10": {
+      "HTTP400_12": {
         "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
         "content": {
           "application/json": {
@@ -6135,7 +6789,7 @@
           }
         }
       },
-      "HTTP405_11": {
+      "HTTP405_12": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6159,7 +6813,7 @@
           }
         }
       },
-      "HTTP405_12": {
+      "HTTP405_13": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6183,7 +6837,7 @@
           }
         }
       },
-      "HTTP405_13": {
+      "HTTP405_14": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6207,7 +6861,7 @@
           }
         }
       },
-      "HTTP405_14": {
+      "HTTP405_15": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6231,7 +6885,7 @@
           }
         }
       },
-      "HTTP400_11": {
+      "HTTP400_13": {
         "description": "Invalid input (code invalid_request). The message names the problem. Fix the request; do not retry it unchanged.",
         "content": {
           "application/json": {
@@ -6255,7 +6909,7 @@
           }
         }
       },
-      "HTTP405_15": {
+      "HTTP405_16": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -6279,7 +6933,7 @@
           }
         }
       },
-      "HTTP405_16": {
+      "HTTP405_17": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {

@@ -3,8 +3,8 @@ title: Plans and billing
 description: Plans, prices, the plan catalog, upgrades, plan changes and when a request is charged.
 ---
 
-Build and test on Testnet for free: up to 10,000 requests a day (unlimited on
-Enterprise), reset at 00:00 UTC. Credits are for Mainnet. Every workspace starts on Free;
+Build and test on Testnet for free: up to 10,000 requests a day (50,000 on
+Growth, 100,000 on Business, unlimited on Enterprise), reset at 00:00 UTC. Credits are for Mainnet. Every workspace starts on Free;
 paid plans are self-serve: open the [Plans page](https://app.lumeus.dev/plans)
 in the dashboard, choose a plan and pay with Stripe Checkout. One plan covers
 your whole workspace on both networks. Prices are in US dollars, and each plan
@@ -13,14 +13,15 @@ with usage.
 
 ## Plans
 
-| Plan | Price per month | Mainnet credits per month | Testnet |
-| --- | --- | --- | --- |
-| Free | $0 | 250,000 | Free, 10,000 requests a day |
-| Starter | $29 | 3,000,000 | Free, 10,000 requests a day |
-| Growth | $99 | 12,000,000 | Free, 10,000 requests a day |
-| Scale | $499 | 64,000,000 | Free, 10,000 requests a day |
-| Enterprise | By agreement | Unlimited | Free, unlimited |
+| Plan | Price per month | Mainnet credits per month | Best for | What it adds |
+| --- | --- | --- | --- | --- |
+| Free | $0 | 100,000 | Building and testing | Mainnet after a one-time card check, the last 30 days of Mainnet history, 1 parallel query, 1 Testnet webhook endpoint, 10,000 Testnet requests a day |
+| Starter | $99 | 1,000,000 | A first app in production | The last year of Mainnet history, 2 parallel queries, topic search and the activity feed, 3 Mainnet webhook endpoints with 100 watched addresses |
+| Growth (recommended) | $249 | 18,000,000 | Production apps | Full history from ledger 3, 6 parallel queries, 25 webhook endpoints with 10,000 watched addresses, 50,000 Testnet requests a day |
+| Business | $499 | 50,000,000 | High-volume apps and data products | Full history, 12 parallel queries, 50 webhook endpoints with 25,000 watched addresses, 100,000 Testnet requests a day |
+| Enterprise | By agreement | Unlimited | Volume and custom terms | 32 parallel queries, unlimited webhook endpoints and addresses, all-events endpoints, an SLA |
 
+Every limit, plan by plan, is in [usage and limits](/guides/limits#plan-limits).
 Mainnet credits are shared by the Activity API, the Assets API, RPC and webhook
 deliveries. Testnet requests and Testnet webhook deliveries cost no credits and
 are never billed; over the daily cap they return `429` until 00:00 UTC (see
@@ -41,18 +42,29 @@ curl --fail-with-body https://api.lumeus.dev/v1/plans
 {
   "catalog_state": "self_serve",
   "credit_formula": "credits = max(base_weight × ceil(rows / 100), ceil(response_bytes / 64 KiB)), minimum 1 block; ...",
-  "credit_weights": { "account": 1, "asset": 5, "contract": 5, "activity": 10, "assets-holders": 5, "webhooks": 1 },
+  "credit_weights": { "account": 10, "asset": 25, "contract": 25, "topic": 25, "activity": 50, "assets-holders": 25, "webhooks": 5 },
   "plans": [
     {
       "name": "starter",
-      "monthly_fee_cents": 2900,
-      "included_credits": 3000000,
+      "monthly_fee_cents": 9900,
+      "included_credits": 1000000,
       "hard_cap": true,
       "rate_per_minute": 600,
       "rpc_rate_per_minute": 300,
       "max_page_size": 200,
       "account_max_page_size": 1000,
-      "max_webhook_endpoints": 10,
+      "history_reach_days": 365,
+      "max_concurrent_queries": 2,
+      "advanced_queries": true,
+      "max_webhook_endpoints": 3,
+      "max_watched_addresses": 100,
+      "max_watched_addresses_per_endpoint": 1000,
+      "mainnet_webhooks": true,
+      "unfiltered_webhooks": false,
+      "old_history_days": 90,
+      "old_history_multiplier": 3,
+      "old_history_min_credits": 30,
+      "webhook_delivery_credits": 5,
       "rpc_method_credits": { "getHealth": 1, "getEvents": 2, "simulateTransaction": 5 },
       "subscribable": true,
       "custom": false,
@@ -65,12 +77,19 @@ curl --fail-with-body https://api.lumeus.dev/v1/plans
 
 | Field | Meaning |
 | --- | --- |
-| `name` | `free`, `starter`, `growth`, `scale` or `enterprise`; the value you send to checkout |
+| `name` | `free`, `starter`, `growth`, `business` or `enterprise`; the value you send to checkout. A workspace on the retired `scale` plan is served and reported as `growth` |
 | `monthly_fee_cents`, `included_credits` | Price and Mainnet credits per billing period |
 | `hard_cap` | `true` when Mainnet requests stop at `included_credits`: every plan except Enterprise |
 | `rate_per_minute`, `rpc_rate_per_minute` | Requests per minute for Activity and Assets together, and for RPC |
-| `max_page_size`, `account_max_page_size` | Largest `limit` on collections, and on account activity |
-| `max_webhook_endpoints` | Webhook endpoints the plan allows (Free: one Testnet endpoint). `0` means no plan limit (Enterprise), where each network still allows up to 1,000 |
+| `max_page_size`, `account_max_page_size` | Largest `limit` on collections, and on account activity and the topic routes |
+| `history_reach_days` | How far back Mainnet Activity reads go, in days; `0` means the full history. Testnet has no reach limit |
+| `max_concurrent_queries` | Activity reads the workspace can run at the same time on each network |
+| `advanced_queries` | `true` when topic search and the `/activity` feed are included on Mainnet |
+| `max_webhook_endpoints` | Webhook endpoints per network (Free: one Testnet endpoint); `0` means unlimited |
+| `max_watched_addresses`, `max_watched_addresses_per_endpoint` | Watched addresses across all endpoints on a network (`0` means unlimited), and on one endpoint |
+| `mainnet_webhooks`, `unfiltered_webhooks` | Whether the plan can create Mainnet endpoints, and endpoints without any filter |
+| `old_history_days`, `old_history_multiplier`, `old_history_min_credits` | The old-history price: pages older than 90 days cost 3 times, at least 30 credits |
+| `webhook_delivery_credits` | Credits per delivered Mainnet webhook event |
 | `rpc_method_credits`, `credit_weights` | What each RPC method and REST route class costs |
 | `subscribable` | `true` when you can buy the plan from this catalog |
 | `custom` | `true` for Enterprise, whose terms are by agreement |
@@ -82,10 +101,30 @@ Buy plans from the Mainnet catalog (`https://api.lumeus.dev/v1/plans`), where
 `catalog_state: legacy_reference` and `subscribable: false`, for reference
 only. The subscription you buy applies to both networks.
 
+## Card check for Mainnet on Free
+
+A Free workspace uses Mainnet after it verifies a card once. Testnet never
+needs one, and a paid plan needs no separate check: its checkout verifies the
+workspace.
+
+1. In the dashboard, open the [Billing page](https://app.lumeus.dev/billing)
+   and choose **Verify card**.
+2. Enter a card on the Stripe page. Stripe saves it; it is never charged.
+3. Back in the dashboard, Mainnet opens as soon as Stripe confirms the card,
+   usually within seconds.
+
+From code, `POST /billing/card` (full API key or signed-in session) returns the
+Stripe `url`; it answers `409` once the workspace is verified. `GET /v1/me`
+shows `mainnet_card_required` and `card_check`: `none`, `verified`, or
+`card_in_use` when the card already verifies another workspace (each card
+verifies one workspace; use a different card or upgrade). Until the check is
+done, Mainnet requests on Free return `402` with `code: card_required`.
+
 ## Upgrade
 
 1. In the dashboard, open the [Plans page](https://app.lumeus.dev/plans).
-2. Pick Starter, Growth or Scale and complete Stripe Checkout.
+2. Pick Starter, Growth or Business and complete Stripe Checkout. If you have a
+   promotion code, enter it on the Checkout page.
 3. The plan changes when Stripe confirms the payment, usually within seconds.
    The return to the dashboard alone is not proof of payment.
 
@@ -109,20 +148,23 @@ When present, `portal_url` opens the billing portal.
 
 ## Change or cancel a plan
 
-Change plans on the [Plans page](https://app.lumeus.dev/plans). It shows the
-price of the change before you confirm it.
+Change plans on the [Plans page](https://app.lumeus.dev/plans). Choosing a
+plan opens Stripe's page, which shows the price and where you confirm and pay,
+with your saved card or a new one. You come back to the dashboard afterwards,
+and the new plan shows within seconds.
 
 - **Upgrade:** applies at once. Your billing month restarts today with the new
   plan's full credits, and you pay the new price minus the unused part of your
   current plan. If the card needs another step (a declined card or 3-D
-  Secure), the plan changes once you pay the invoice the dashboard links to.
+  Secure), Stripe asks for it on the same page.
 - **Downgrade:** takes effect at the end of the current period. Until then you
   keep your current plan and its credits.
 - **Cancel:** choose Free. The subscription ends at the end of the current
   period and the workspace returns to Free.
 
-You can undo a scheduled downgrade or cancellation until it takes effect.
-Upgrading keeps your keys, logs and data. For webhooks on paid plans, see
+You can undo a scheduled downgrade or cancellation on Stripe until it takes
+effect: the **Keep** button on the Plans page opens it. Upgrading keeps your keys,
+logs and data. For webhooks on paid plans, see
 [webhook plans](/webhooks/overview#plans).
 
 From code, with a full API key or a signed-in session:
@@ -130,11 +172,12 @@ From code, with a full API key or a signed-in session:
 | Call | What it does |
 | --- | --- |
 | `GET /billing/subscription` | The plan, current period, scheduled change, payment method and any unpaid invoice |
-| `POST /billing/subscription/preview` with `{"plan":"growth"}` | The amount charged today (`amount_due_cents`), the next monthly fee and when the change applies |
-| `POST /billing/subscription` with `{"plan":"growth"}` | Makes the change. `status` is `upgraded`, `scheduled`, `canceling` or `requires_payment` (pay at `invoice_url`). `{"plan":"free"}` cancels at the period end |
-| `POST /billing/subscription/resume` | Undoes a scheduled downgrade or cancellation (`status: resumed`) |
+| `POST /billing/portal` with `{"plan":"growth"}` | A Stripe page that confirms the change to Growth. `{"plan":"free"}` opens the cancellation |
+| `POST /billing/portal` with `{"flow":"payment_method"}` | A Stripe page that changes the card |
+| `POST /billing/portal` | The Stripe billing portal: plan, card and invoices |
 
-Never start a second checkout to change plans.
+Lumeus never charges a card from its own API; every payment is confirmed on
+Stripe. Never start a second checkout to change plans.
 
 ## When your credits are used up
 
@@ -153,9 +196,9 @@ shows today's Testnet requests next to your Mainnet credits:
 ```json GET /v1/usage (trimmed)
 {
   "plan": "free",
-  "monthly_credits_limit": 250000,
+  "monthly_credits_limit": 100000,
   "monthly_credits_used": 5393,
-  "monthly_credits_remaining": 244607,
+  "monthly_credits_remaining": 94607,
   "hard_cap": true,
   "testnet": {
     "free": true,
@@ -176,11 +219,16 @@ the actual cost before the response is sent:
 
 - A successful response is charged once, when the server completes it. A client
   that disconnects early is still charged.
-- Errors cost 0 credits: 4xx responses, upstream failures, and every 5xx,
-  including `503` "billing temporarily unavailable". The one exception is an
-  unknown transaction hash: `404 not_found` on `/transactions/{hash}` or
-  `/transactions/{hash}/activity` costs 1 credit, because the lookup searched
-  the full history.
+- Errors cost 0 credits: 4xx responses (including plan-limit `402` and `429`
+  refusals), upstream failures, `503 busy` refusals and our own 5xx errors,
+  including `503` "billing temporarily unavailable". Two exceptions on Mainnet:
+  an unknown transaction hash (`404 not_found` on `/transactions/{hash}` or
+  `/transactions/{hash}/activity`) costs 50 credits, because the lookup searched
+  the full history; and an Activity read that started and then ran out of time
+  (`503 query_timeout`) costs its route's minimum page charge.
+- Mainnet Activity pages older than 90 days cost 3 times their normal credits,
+  at least 30 a page, and transaction lookups older than 90 days cost 50 (see
+  [old history](/guides/limits#credits)).
 - On Free, a request never costs more than the credits reserved for it, so a
   large response can cost less than the formula. Near the limit a request is
   refused with `402` when its reservation does not fit, even if its actual cost

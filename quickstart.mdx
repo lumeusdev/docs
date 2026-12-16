@@ -20,8 +20,15 @@ Lumeus emails you a six-digit code; there is no password. The first screen
 shows your Testnet key (`lum_test_...`). It is shown once, so save it in your
 secret manager. You can create more keys later under **API keys**.
 
+Use a permanent address: disposable email services are not accepted, and one
+mailbox gets one workspace (addresses that differ only by a `+tag`, or by dots
+in Gmail, count as the same mailbox). For more projects, create more keys in
+the same workspace.
+
 One key works on the Activity API, the Assets API and RPC of its network.
-Mainnet needs a separate `lum_live_...` key. Webhooks use their own `whk_...`
+Mainnet needs a separate `lum_live_...` key, and on the Free plan a one-time
+[card check](/guides/billing#card-check-for-mainnet-on-free) (the card is never
+charged). Webhooks use their own `whk_...`
 key; see [your first webhook](/webhooks/quickstart).
 
 <TestnetSetup />

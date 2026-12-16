@@ -50,7 +50,7 @@ are merged into one `coverage_unknown_compacted` range.
 | `awaiting_subscription_slot` | The endpoint was waiting for a place under your plan's endpoint count | Delete an endpoint or upgrade, then read the range from Activity |
 | `free_quota_exhausted` | The Free plan's 1,000 deliveries for that UTC day were used | Narrow the filters or upgrade; read the range from Activity |
 | `free_webhooks_disabled` | Free webhooks were unavailable on the network | Read the range from Activity |
-| `plan_not_entitled` | Your plan no longer includes this paid endpoint | Upgrade to resume; read the range from Activity |
+| `plan_not_entitled` | Your plan no longer includes this paid endpoint, or the monthly credits are used up | Upgrade to resume (or wait for the next period); read the range from Activity |
 | `paid_webhooks_disabled` | Paid webhooks were unavailable on the network | Read the range from Activity |
 | `funding_exhausted` | A prepaid (funded) endpoint ran out of delivery capacity | Contact support; read the range from Activity |
 | `payload_or_policy_limit` | One ledger matched more than 4,096 events, or an event was over the size limit | Narrow the filters; read the range from Activity |

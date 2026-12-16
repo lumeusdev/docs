@@ -4,9 +4,10 @@ description: Signed HTTPS pushes of decoded Stellar events, balance changes and 
 ---
 
 Lumeus Webhooks push decoded Stellar events to your HTTPS endpoint a few
-seconds after each ledger closes. You choose what to receive with filters (an
-account, an asset, a contract and event types); every delivery is signed, and
-failed deliveries are retried.
+seconds after each ledger closes. You choose what to receive with filters (a
+list of up to 1,000 watched addresses, an asset, a contract and event types);
+every delivery is signed, and failed deliveries are retried. One endpoint can
+watch every user address of a wallet app.
 
 To set one up in five minutes, follow [Your first webhook](/webhooks/quickstart).
 
@@ -36,10 +37,21 @@ Filters combine with AND:
 
 | Filter | Matches |
 | --- | --- |
-| `account` | Token events where the address is `from`, `to`, `to_muxed_address` or `issuer`. Contract events never match `account`; use `contract_addr` |
+| `addresses` | Up to 1,000 watched addresses. Token events where any of them is `from`, `to`, `to_muxed_address` or `issuer`, and balance events whose holder is one of them. Contract events never match an address; use `contract_addr` |
+| `account` | One watched address: shorthand for a one-entry `addresses` list. Send `account` or `addresses`, not both |
 | `asset` | `native`, `CODE:ISSUER`, or (for balance events) a `C...` token contract or `pool:<64 hex>` |
 | `contract_addr` | The event's `contract_address`, for token and contract events |
 | `event_types` | The event's `type`. `transfer` also matches a contract event whose first topic is `transfer` |
+
+Every endpoint sets at least one of `addresses` (or `account`), `asset` and
+`contract_addr`; `event_types` alone is not enough. An endpoint without any
+of them receives every event on the network and is part of the Enterprise
+plan; on other plans the request returns `402` with code `plan_upgrade_required`. Each endpoint watches at most
+1,000 addresses, and the addresses of all your endpoints on a network count
+toward your plan's watched-address allowance (`max_watched_addresses` in
+[`GET /v1/plans`](/guides/billing#the-plan-catalog)). Change the list
+without recreating the endpoint: see
+[Watch a list of addresses](/webhooks/lifecycle#watch-a-list-of-addresses).
 
 ### Sample payloads
 
@@ -102,26 +114,32 @@ decimals or integers.
 
 ## Plans
 
-| Plan | Networks | Endpoints per network | Testnet deliveries | Mainnet deliveries |
-| --- | --- | --- | --- | --- |
-| Free | Testnet | 1 | Free, up to 1,000 per organization per UTC day | Not included |
-| Starter | Testnet and Mainnet | 10 | Free | 1 credit per delivered event |
-| Growth | Testnet and Mainnet | 50 | Free | 1 credit per delivered event |
-| Scale | Testnet and Mainnet | 250 | Free | 1 credit per delivered event |
-| Enterprise | Testnet and Mainnet | 1,000 | Free | 1 credit per delivered event |
+| Plan | Networks | Endpoints per network | Watched addresses | Testnet deliveries | Mainnet deliveries |
+| --- | --- | --- | --- | --- | --- |
+| Free | Testnet | 1 | 10 | Free, up to 1,000 per organization per UTC day | Not included |
+| Starter | Testnet and Mainnet | 3 | 100 | Free | 5 credits per delivered event |
+| Growth | Testnet and Mainnet | 25 | 10,000 | Free | 5 credits per delivered event |
+| Business | Testnet and Mainnet | 50 | 25,000 | Free | 5 credits per delivered event |
+| Enterprise | Testnet and Mainnet | Unlimited | Unlimited | Free | 5 credits per delivered event |
+
+Watched addresses count across all of the organization's endpoints on a
+network, and one endpoint holds up to 1,000. Only Enterprise endpoints may
+leave out every filter and receive all events on the network.
 
 - **Free.** When a ledger's matches would pass the day's 1,000, that ledger is
   skipped (a `free_quota_exhausted` [coverage gap](/webhooks/recovery)) and the
   endpoint shows `effective_state: "paused_by_funding"` until 00:00 UTC.
   `GET /v1/subscriptions/{id}` reports the day's usage in `free_quota`. A second
-  Free endpoint, or one on Mainnet, returns `403`.
+  Free endpoint returns `403`; one on Mainnet returns `402` (`payment_required`).
 - **Paid plans.** Mainnet deliveries draw from your organization's monthly
   credit balance (see [Plans and billing](/guides/billing)); Testnet
   deliveries cost 0 credits. Failed, cancelled and expired deliveries cost
-  nothing, and the retries of one event are charged once. Upgrading keeps your
-  Free Testnet endpoint; new endpoints count against the plan. Moving back to
-  Free pauses paid endpoints (`plan_not_entitled` coverage gaps) until you
-  upgrade again; nothing is deleted.
+  nothing, the retries of one event are charged once, and a replay is billed
+  as new deliveries. Upgrading keeps your
+  Free Testnet endpoint; new endpoints count against the plan. When the
+  monthly credits are used up, paid Mainnet endpoints pause
+  (`plan_not_entitled` coverage gaps) until the next period or an upgrade.
+  Moving back to Free pauses them until you upgrade again. Nothing is deleted.
 
 Webhooks use their own `whk_` key, created per network in the dashboard under
 **Webhooks > Webhook keys**. `lum_` API keys do not manage webhooks.
@@ -136,8 +154,8 @@ returns `400` with `invalid JSON body: unknown field "network"`).
 | --- | --- | --- |
 | Host | `https://webhooks-testnet.lumeus.dev` | `https://webhooks.lumeus.dev` |
 | Key | Testnet `whk_` key | Mainnet `whk_` key (select **Mainnet** in the dashboard, then **Webhooks > Webhook keys**) |
-| Plan | Free or paid | Starter, Growth, Scale or Enterprise. Free gets `403` |
-| Cost | 0 credits | 1 credit per delivered event |
+| Plan | Free or paid | Starter, Growth, Business or Enterprise. Free gets `402` |
+| Cost | 0 credits | 5 credits per delivered event |
 | `network` in the body and event `id` | `testnet` | `pubnet` (the signed context says `mainnet`) |
 
 To move a Testnet integration to Mainnet:
