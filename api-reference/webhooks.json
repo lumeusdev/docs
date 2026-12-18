@@ -5905,7 +5905,7 @@
                 "summary": "Free plan on Mainnet",
                 "value": {
                   "code": "payment_required",
-                  "error": "Mainnet webhooks need a paid plan: the Free plan includes Testnet webhooks only; upgrade to Starter or Growth at https://app.lumeus.dev/plans",
+                  "error": "Mainnet webhooks need a paid plan: the Free plan includes Testnet webhooks only; upgrade to Starter, Growth or Business at https://app.lumeus.dev/plans",
                   "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
                 }
               },

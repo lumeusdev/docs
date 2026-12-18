@@ -4992,7 +4992,7 @@
           "Billing"
         ],
         "summary": "Start a plan subscription",
-        "description": "Returns a Stripe Checkout URL that subscribes the workspace to Starter or Growth. Checkout accepts promotion codes. One paid subscription per workspace: a new checkout expires the previous unpaid session, so only the newest one can be paid. USD only. The plan changes when Stripe reports the subscription active, not on the redirect. Not charged in credits and not capped, so a workspace that has used its credits can upgrade. Served by the Activity host for all products. Read-only and publishable keys get 403.",
+        "description": "Returns a Stripe Checkout URL that subscribes the workspace to Starter, Growth or Business. Checkout accepts promotion codes. One paid subscription per workspace: a new checkout expires the previous unpaid session, so only the newest one can be paid. USD only. The plan changes when Stripe reports the subscription active, not on the redirect. Not charged in credits and not capped, so a workspace that has used its credits can upgrade. Served by the Activity host for all products. Read-only and publishable keys get 403.",
         "requestBody": {
           "required": true,
           "content": {
