@@ -181,15 +181,17 @@ Each endpoint holds up to 1,000 watched addresses on every plan.
 
 ### Errors
 
-Error responses cost 0 credits, with two exceptions on Mainnet:
+Error responses cost 0 credits, including `503 query_timeout` and `503 busy`.
+Two cases on Mainnet are charged:
 
 - An unknown transaction hash on `/transactions/{hash}` or
   `/transactions/{hash}/activity` returns `404 not_found` and costs 50 credits,
   because the lookup searched the full history.
-- An Activity read that started and then ran out of time (`503
-  query_timeout`) costs the route's minimum page charge (at least 30 when its
-  range is older than 90 days). A read refused as `busy` before it started is
-  free. For exactly when a request is charged, see
+- An Activity read that started and was then abandoned by the client (the
+  connection closed before the answer) costs the route's minimum page charge
+  (at least 30 when its range is older than 90 days).
+
+For exactly when a request is charged, see
 [plans and billing](/guides/billing#when-a-request-is-charged).
 
 The live weights are `credit_weights` in `/v1/plans`.

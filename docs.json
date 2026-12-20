@@ -477,6 +477,11 @@
       "href": "https://app.lumeus.dev"
     }
   },
+  "integrations": {
+    "gtm": {
+      "tagId": "GTM-K86M279M"
+    }
+  },
   "redirects": [
     {
       "source": "/products/activity-api",

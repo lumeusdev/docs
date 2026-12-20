@@ -220,12 +220,12 @@ the actual cost before the response is sent:
 - A successful response is charged once, when the server completes it. A client
   that disconnects early is still charged.
 - Errors cost 0 credits: 4xx responses (including plan-limit `402` and `429`
-  refusals), upstream failures, `503 busy` refusals and our own 5xx errors,
-  including `503` "billing temporarily unavailable". Two exceptions on Mainnet:
-  an unknown transaction hash (`404 not_found` on `/transactions/{hash}` or
-  `/transactions/{hash}/activity`) costs 50 credits, because the lookup searched
-  the full history; and an Activity read that started and then ran out of time
-  (`503 query_timeout`) costs its route's minimum page charge.
+  refusals), upstream failures and every 5xx, including `503 busy`, `503
+  query_timeout` and `503` "billing temporarily unavailable". One exception on
+  Mainnet: an unknown transaction hash (`404 not_found` on `/transactions/{hash}`
+  or `/transactions/{hash}/activity`) costs 50 credits, because the lookup
+  searched the full history. An Activity read that started and was then
+  abandoned by the client costs its route's minimum page charge.
 - Mainnet Activity pages older than 90 days cost 3 times their normal credits,
   at least 30 a page, and transaction lookups older than 90 days cost 50 (see
   [old history](/guides/limits#credits)).
