@@ -3,13 +3,13 @@ title: Events
 description: Event fields, IDs, amount precision and supported operations.
 ---
 
-Every Activity record is one event: a token movement (`token_transfer`) or a
+Every record of the History API, except on [account changes](/history/changes), is one event: a token movement (`token_transfer`) or a
 Soroban contract event (`contract_event`). This page lists the fields, shows a
 real record of each kind and explains IDs, amounts and coverage.
 
-Activity and [webhooks](/webhooks/overview) share the same event body. Activity
-adds `paging_token` to every record and `rpc_event_id` to contract events;
-webhook bodies have neither.
+[Streams](/streams/overview) and [Webhooks](/webhooks/overview) send the same
+event body. History adds `paging_token` to every record and `rpc_event_id` to
+contract events.
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
@@ -20,12 +20,12 @@ import TestnetSetup from '/snippets/testnet-setup.mdx';
 <CodeGroup>
 
 ```bash curl
-curl --fail-with-body "$ACTIVITY_URL/transactions/$TX_HASH/activity" \
+curl --fail-with-body "$API_URL/v1/history/transactions/$TX_HASH/events" \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
 ```javascript JavaScript
-const url = new URL(`/transactions/${process.env.TX_HASH}/activity`, process.env.ACTIVITY_URL);
+const url = new URL(`/v1/history/transactions/${process.env.TX_HASH}/events`, process.env.API_URL);
 const response = await fetch(url, {
   headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
 });
@@ -35,11 +35,12 @@ for (const event of page._embedded.records) console.log(event.kind, event.type, 
 ```
 
 ```python Python
+# pip install requests
 import os
 import requests
 
 response = requests.get(
-    f"{os.environ['ACTIVITY_URL']}/transactions/{os.environ['TX_HASH']}/activity",
+    f"{os.environ['API_URL']}/v1/history/transactions/{os.environ['TX_HASH']}/events",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     timeout=60,
 )
@@ -71,7 +72,7 @@ The transaction has a `fee` event and a `transfer` event. The fee record:
 }
 ```
 
-A `contract_event` record, from `GET /accounts/$ACCOUNT/contract-events`:
+A `contract_event` record, from `GET /v1/history/accounts/$ACCOUNT/contract-events`:
 
 ```json
 {
@@ -114,19 +115,21 @@ A `contract_event` record, from `GET /accounts/$ACCOUNT/contract-events`:
 | `tx_hash`, `tx_index` | both | always | Transaction hash and its one-based position in the ledger. |
 | `operation_index` | both | not on fee events | One-based operation position. |
 | `contract_address` | both | when known | The token contract (`token_transfer`) or emitting contract (`contract_event`). |
-| `asset` | token | Classic assets and SACs | `native` or `CODE:ISSUER`. Absent for custom contract tokens. |
+| `asset` | token | Classic tokens and their contracts | `native` or `CODE:ISSUER`. Absent for custom contract tokens. |
 | `from`, `to` | token | per type | Sender and recipient. A `mint` has no `from`; `burn`, `clawback` and `fee` have no `to`. |
 | `issuer` | token | issuer actions | The issuer, on mint, burn and clawback of an issued asset. |
 | `amount`, `amount_raw` | token | always | Decimal string and exact integer string. See [amounts](#amounts). |
-| `to_muxed_id`, `to_muxed_address`, `to_muxed_text`, `to_muxed_hash` | token | muxed recipients | Muxed destination details. IDs are strings. |
-| `memo_type`, `memo`, `memo_xdr` | both | when the transaction has a memo | The transaction memo, repeated for routing. |
-| `topics`, `data` | contract | always | Decoded topics and data as JSON. |
-| `topics_xdr`, `data_xdr` | contract | always | The exact ScVal XDR (base64). |
-| `paging_token` | both | Activity only | Cursor of this record. |
-| `rpc_event_id` | contract | Activity only | The Stellar RPC `getEvents` ID of the same event. |
+| `to_muxed_id`, `to_muxed_address`, `to_muxed_text`, `to_muxed_hash` | token | the payment has a muxed recipient or a memo | The reference of the recipient. See [memos and muxed fields](#participants-and-memos). |
+| `memo_type`, `memo`, `memo_xdr` | both | when the transaction has a memo | The memo of the transaction: `text`, `id`, `hash` or `return`. See [memos and muxed fields](#participants-and-memos). |
+| `topics` | contract | when the event has topics | Decoded topics as JSON. |
+| `data` | contract | when the event has a value | Decoded data as JSON. An event without a value (`Void`), or with an error as its value, has only `data_xdr`. |
+| `topics_xdr` | contract | when the event has topics | The exact ScVal XDR of each topic (base64). |
+| `data_xdr` | contract | always | The exact ScVal XDR of the value (base64). |
+| `paging_token` | both | History only | Cursor of this record. |
+| `rpc_event_id` | contract | History only | The Stellar RPC `getEvents` ID of the same event. |
 
 A custom contract event named `transfer` is not a verified token movement; check
-`kind`. [Token classification](/activity/tokens) lists the shapes that become
+`kind`. [Token classification](/history/tokens) lists the shapes that become
 `token_transfer`.
 
 ## Event IDs
@@ -136,22 +139,24 @@ segments are separated by colons:
 
 | Kind | Format | Segments |
 | --- | --- | --- |
-| `token_transfer` | `{network}:{ledger}:{n}` | `n` is the zero-based position of the event among all token-transfer events of that ledger |
+| `token_transfer` | `{network}:{ledger}:{n}` | `n` is a zero-based number that Lumeus gives the token transfers of that ledger, in its own order |
 | `contract_event` | `{network}:{ledger}:ce:{tx}:{op}:{event}` | `tx` is one-based; `op` is zero-based; `event` is the zero-based position in that operation's event list |
+
+The order of the `n` can differ from the order of the events on the chain: the two sides of a
+trade, for example. Do not use it to find an event in the data of another source.
 
 `op` in a contract event ID is zero-based while the `operation_index` field is
 one-based, so `operation_index` equals `op + 1`. The `event` segment can skip
 numbers, because events that became `token_transfer` records keep their
 positions.
 
-Activity and [webhooks](/webhooks/overview) use the same decoder, so the same
-on-chain event has the same `id` in both, for the same decoder release (a
-decoder change that renumbers events would be announced). When you store both:
+History, Streams and Webhooks use the same decoder, so the same on-chain event has
+the same `id` in all three, for the same decoder release (a decoder change that
+renumbers events would be announced). When you store events from more than one:
 
-- Key on `(network, id)`. Do not include `generation`: it is product-specific
-  (the Activity index generation and the webhook chain generation differ).
-- Ignore the Activity-only `paging_token` and `rpc_event_id` when you compare
-  bodies. `balance.changed` and `webhook.test` exist only in webhooks.
+- Key on `(network, id)` and on nothing else.
+- Ignore the History-only `paging_token` and `rpc_event_id` when you compare
+  bodies. `balance.changed` and `webhook.test` exist only in Webhooks.
 - Ledger numbers and IDs repeat after a Testnet reset: start a new store, or
   add the reset date to the key.
 
@@ -161,7 +166,9 @@ decoder change that renumbers events would be announced). When you store both:
 index. The TOID packs the ledger, the one-based transaction index and the
 one-based operation index (`0` for fee events). The index is the zero-based
 position among the decoded events of that operation, with token-transfer events
-numbered before contract events. Use it only as a cursor.
+numbered before contract events. Use it only as a cursor. A
+[stream](/streams/overview) accepts it too, so you can read the past first and go
+on live from the same place.
 
 `rpc_event_id` uses the same layout, but both parts can differ: RPC counts
 operations from 0, and its index is the event's position in the operation's
@@ -185,15 +192,50 @@ symbol is not globally unique.
 A Soroban transaction can have a second `fee` event with a negative amount: the
 refund. Sum the fee events of a transaction to get the final fee.
 
+## Trades and swaps
+
+A trade has no type of its own. It is two or more `transfer` records with the same `tx_hash` and the same
+`operation_index`: one token leaves the address and another one reaches it. Group the records of an address by
+these two fields, add up each token (`to` counts as plus, `from` as minus), and you have what was given and what
+was received. A trade can be filled by several offers or pools, so expect more than two records. Leave out
+`fee` records.
+
 ## Participants and memos
 
 `from` and `to` are the decoded movement roles. `issuer` marks an issuer action;
 the issuer is not a participant in holder-to-holder transfers.
 
-Muxed destinations can include `to_muxed_id`, `to_muxed_address`,
-`to_muxed_text` or `to_muxed_hash`. The transaction memo fields are repeated on
-each event so you can route deposits without a second request. Validate the
-routing convention of the application you integrate with.
+Every event of a transaction carries its memo, so you can match a deposit without a
+second request. A fee-bump transaction has the memo of the transaction inside it.
+
+| `memo_type` | `memo` |
+| --- | --- |
+| `text` | The text. Absent when the text is empty |
+| `id` | The number, as a string |
+| `hash`, `return` | The 32 bytes in Base64 |
+
+`memo_xdr` is the exact memo in every case.
+
+The `to_muxed_...` fields say whom a payment is for:
+
+- **The recipient is a muxed address:** `to_muxed_id` is its number, and `to_muxed_address`
+  the whole address. A redemption, a token that goes back to its issuer, is a `burn` without
+  `to` and without these fields, also when the sender paid to an `M...` address of the issuer.
+- **The recipient is a normal `G...` account and the transaction has a memo:** the memo is
+  repeated, as Stellar does in its own events. A text is in `to_muxed_text` (absent when it is empty), a hash in
+  `to_muxed_hash`. An ID is in `to_muxed_id`, and `to_muxed_address` is the `M...` address
+  with that number, although the sender used the `G...` address.
+- **A contract made the transfer:** the fields have what the contract wrote into its event.
+
+Trades have no `to_muxed_...` fields.
+
+When you compare references, mind two things:
+
+- **A hash has two spellings.** `memo` is Base64 and `to_muxed_hash` is hexadecimal, also for
+  the same hash.
+- **A text can have bytes that are not valid UTF-8.** They become the character `\uFFFD`, so
+  two different texts can look the same. Compare memos by `memo_xdr`. For `to_muxed_text`
+  that a contract wrote, the event does not have the original bytes.
 
 ## Contract values
 
@@ -206,7 +248,8 @@ Decoded movements include account creation and merge, payments and path
 payments, executed trades, claimable-balance movements, liquidity-pool reserve
 movements, inflation payouts, clawbacks, fees and SAC movements. Operations that
 move nothing (SetOptions, ChangeTrust, ManageData, sequence bumps,
-sponsorship-only changes, TTL and footprint maintenance) produce no event.
+sponsorship-only changes, TTL and footprint maintenance) produce no event. Changes of
+signers, settings and trustlines are in [account changes](/history/changes).
 
 Only successful contract events enter the contract-event stream; diagnostic and
 system events are excluded. A failed transaction keeps its header and fee

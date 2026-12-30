@@ -1,0 +1,147 @@
+---
+title: Token API
+sidebarTitle: Overview
+description: Look up any Stellar token, who holds it, its supply and its past holders.
+---
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+The Token API answers "what is this token?" and "who holds it?" for every token
+on Stellar: XLM, tokens of an issuer such as USDC, and tokens of a custom smart
+contract. Use it for a token page, a search box, a holder list or an airdrop.
+Answers are read from the state of the ledger, not added up from past events.
+
+To ask what one address holds, use the [Wallet API](/wallets/overview). For past
+transfers of a token, use the [History API](/history/overview).
+
+<TestnetSetup />
+
+## Your first request
+
+Read one token:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body "$API_URL/v1/tokens/$ASSET" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+```js JavaScript
+const res = await fetch(`${process.env.API_URL}/v1/tokens/${process.env.ASSET}`, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
+});
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const token = await res.json();
+console.log(token.code, token.holder_count, 'holders, supply', token.supply);
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['API_URL']}/v1/tokens/{os.environ['ASSET']}",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+token = res.json()
+print(token["code"], token["holder_count"], "holders, supply", token["supply"])
+```
+
+</CodeGroup>
+
+Trimmed response (Testnet):
+
+```json
+{
+  "asset": "BTC:GAGVZMODPYFTULIVSY3RGFADIC5LF4LLSN37N4MFWGNZ57TYBXL2LQQX",
+  "asset_type": "credit_alphanum4", "kind": "classic",
+  "code": "BTC", "issuer": "GAGVZMODPYFTULIVSY3RGFADIC5LF4LLSN37N4MFWGNZ57TYBXL2LQQX",
+  "contract_id": "CAOWDS3FQ4RKAY3LP7EBRAN7QO2ZFPNXH2ITT47FSTEXPDZRNQHEQFS2",
+  "decimals": 7, "flags": [], "verified": true,
+  "holder_count": 54,
+  "supply": "2100.5001335", "supply_raw": "21005001335", "supply_source": "exact",
+  "read_view": {
+    "network": "testnet", "as_of_ledger": 5294903,
+    "as_of_closed_at": "2026-10-20T12:08:22Z", "bootstrap_ledger": 5253887
+  },
+  "_links": {
+    "self": {"href": "/v1/tokens/BTC:GAGVZMODPYFTULIVSY3RGFADIC5LF4LLSN37N4MFWGNZ57TYBXL2LQQX"},
+    "holders": {"href": "/v1/tokens/BTC:GAGVZMODPYFTULIVSY3RGFADIC5LF4LLSN37N4MFWGNZ57TYBXL2LQQX/holders"}
+  }
+}
+```
+
+`read_view` says which ledger the answer describes: the state after
+`as_of_ledger`. See [read view](/tokens/accuracy#read-view).
+
+## Name a token
+
+The API calls a token's ID `asset`. The same code, such as `USDC`, can be used by
+many issuers, so a code alone never names a token.
+
+| Token | ID | Example |
+| --- | --- | --- |
+| XLM, the network's own token | `native` | `native` |
+| Token of an issuer account (a classic asset) | `CODE:ISSUER`, case-sensitive | `BTC:GAGVZM...` |
+| Token of a custom contract (SEP-41, the standard token interface) | The contract ID, `C...` | `CAUGJT4G...` |
+| Share of a liquidity pool | `pool:<64 hex>` | `pool:0a8ea94f...` |
+
+A classic asset can also be used by smart contracts, through its Stellar Asset
+Contract (SAC). You can send the SAC's `C...` ID too: the answer is the record of
+the classic asset, and `requested_as` repeats what you sent. The colon in the path
+may be raw or URL-encoded (`BTC%3AG...`).
+
+Amounts come twice: `supply` or `balance` is a decimal string, and the field ending
+in `_raw` is an exact integer string. Never parse them as floating-point numbers;
+use `BigInt` or `Decimal`.
+
+## Endpoints and credits
+
+Credits apply on Mainnet. Testnet requests cost 0 credits and count toward the
+[daily Testnet cap](/guides/limits#testnet-is-free).
+
+| Route | Returns | Credits |
+| --- | --- | --- |
+| `GET /v1/tokens` | [Token search](/tokens/registry) | 5 per 100 rows |
+| `GET /v1/tokens/{token}` | One token: identity, supply, flags, issuer information | 5 |
+| `GET /v1/tokens/{token}/holders` | [Holders](/tokens/holders), largest first | 25 per 100 rows |
+| `GET /v1/tokens/{token}/holders/{address}` | One holder and its rank | 10 |
+| Holders with `as_of_ledger` | [Holders at a past ledger](/tokens/snapshots) | 25 per 100 rows |
+| `POST /v1/snapshots` | A job for holders or balances at any past ledger | 250 per completed job |
+| `GET /v1/snapshots/{id}` | Status and result of a job | 0 |
+
+Example: on Mainnet a holders page of 100 records costs 25 credits, and a full
+page of 200 costs 50. The full formula is in [credits](/guides/limits#credits).
+
+## Networks
+
+| Network | Base URL | Key | Serves |
+| --- | --- | --- | --- |
+| Testnet | `https://api-testnet.lumeus.dev` | `lum_test_...` | Current state, `as_of_ledger` reads and snapshot jobs |
+| Mainnet | `https://api.lumeus.dev` | `lum_live_...` | Current state; `as_of_ledger` and snapshot jobs answer `501` |
+
+It is the same `lum_` key as for the other products.
+[Readiness](/guides/readiness) shows how current the data is.
+
+## Pages and errors
+
+- Lists put records in `_embedded.records`. For the next page follow
+  `_links.next.href`; it is absent on the last page. `limit` defaults to 50, and
+  larger values than 200 are lowered to 200.
+- Unknown, repeated, empty or badly encoded query parameters return `400 invalid_request`, so a typo
+  never returns unfiltered data.
+- Errors are `{"error", "code", "request_id"}`, with `code` from the shared
+  [error codes](/guides/errors#error-codes). Every `503` carries `Retry-After`.
+
+```json
+{"code": "not_found", "error": "asset not found", "request_id": "req_…"}
+```
+
+## Next
+
+- [Token registry](/tokens/registry): search, metadata, flags and supply.
+- [Token holders](/tokens/holders): ranked lists and one holder's rank.
+- [Historical snapshots](/tokens/snapshots): holders at a past ledger.
+- [Accuracy](/tokens/accuracy): how each number is determined.

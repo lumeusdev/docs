@@ -4,10 +4,11 @@ sidebarTitle: Last payments
 description: List the 10 most recent payments an account sent or received, newest first.
 ---
 
-Show a wallet's recent payments with one Activity API request. The account route
+Show a wallet's recent payments with one request to the
+[History API](/history/overview). The account route
 returns the address's token movements newest first; `include_fees=false` drops
 the fee records, leaving the transfers, mints, burns and clawbacks the account
-sent or received. Like any [account filter](/activity/overview#account-filters),
+sent or received. Like any [account filter](/history/overview#account-filters),
 it also drops rows where the account is only the asset issuer or the emitting
 contract, so an issuer does not see the mints it issued to others.
 
@@ -20,7 +21,7 @@ import TestnetSetup from '/snippets/testnet-setup.mdx';
 <CodeGroup>
 
 ```bash curl
-curl --fail-with-body -G "$ACTIVITY_URL/accounts/$ACCOUNT/activity" \
+curl --fail-with-body -G "$API_URL/v1/history/accounts/$ACCOUNT" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   --data-urlencode 'limit=10' \
   --data-urlencode 'include_fees=false' \
@@ -29,9 +30,9 @@ curl --fail-with-body -G "$ACTIVITY_URL/accounts/$ACCOUNT/activity" \
 
 ```javascript JavaScript
 // Node 18+: save as last-payments.mjs and run `node last-payments.mjs`
-const { ACTIVITY_URL, ACCOUNT, LUMEUS_API_KEY } = process.env;
+const { API_URL, ACCOUNT, LUMEUS_API_KEY } = process.env;
 
-const url = new URL(`/accounts/${ACCOUNT}/activity`, ACTIVITY_URL);
+const url = new URL(`/v1/history/accounts/${ACCOUNT}`, API_URL);
 url.searchParams.set('limit', '10');
 url.searchParams.set('include_fees', 'false');
 
@@ -54,7 +55,7 @@ import requests
 
 account = os.environ["ACCOUNT"]
 response = requests.get(
-    f"{os.environ['ACTIVITY_URL']}/accounts/{account}/activity",
+    f"{os.environ['API_URL']}/v1/history/accounts/{account}",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     params={"limit": 10, "include_fees": "false"},
     timeout=60,
@@ -72,8 +73,8 @@ for payment in page["_embedded"]["records"]:
 
 </CodeGroup>
 
-The sample account is the Testnet Friendbot, so every payment is an outgoing
-10,000 XLM `transfer`. One record of the response, trimmed:
+The sample account is the Testnet Friendbot, so the payments are normally outgoing
+`transfer`s of 10,000 XLM. One record of the response, trimmed:
 
 ```json
 {
@@ -98,21 +99,26 @@ The sample account is the Testnet Friendbot, so every payment is an outgoing
 | --- | --- |
 | Only incoming payments | `direction=in` |
 | Only outgoing payments | `direction=out` |
-| Only one asset | Filter in your code on `asset` (`native` or `CODE:ISSUER`), or on `contract_address` for a custom contract token |
+| Only one token | `token=native`, `token=CODE:ISSUER` or `token=C...` |
+| Only payments with one other address | `counterparty=G...` |
+| No fees, mints or burns | `type=transfer` |
 | The next 10 | Follow `_links.next.href` from the response |
-| Payments in a ledger range | `since_ledger` (inclusive) and `until_ledger` (exclusive) |
+| Payments in a time range | `since` (included) and `until` (not included), as times or ledger numbers |
+
+On Mainnet, with `type`, `token` or `counterparty` you pay for the records that we looked at, not only for
+those you get: up to the largest page of your plan, also with `limit=10`.
 
 Amounts are decimal strings. Use `amount_raw` (an integer string in the
-asset's smallest unit) for arithmetic, never floating point.
+token's smallest unit) for arithmetic, never floating point.
 
 ## Credits
 
-On Mainnet, account activity costs 10 credits per started 100 records, so this
+On Mainnet, the history of an account costs 10 credits per started 100 records, so this
 request costs 10 credits. On Testnet it is free and counts as one request toward
-the daily Testnet cap of 10,000. See [Limits and credits](/guides/limits).
+the [daily Testnet cap](/guides/limits#testnet-is-free). See [Limits and credits](/guides/limits).
 
 ## Next
 
-- [Activity API overview](/activity/overview): every record kind and filter.
-- [Pagination](/activity/pagination): follow `next` links safely.
+- [History API overview](/history/overview): every record kind and filter.
+- [Pagination](/history/pagination): follow `next` links safely.
 - [Sync history to a database](/recipes/sync-account): keep a full copy.

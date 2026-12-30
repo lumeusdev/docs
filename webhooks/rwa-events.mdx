@@ -1,0 +1,365 @@
+---
+title: Watch a real-world asset
+sidebarTitle: RWA events
+description: Get a webhook for issuance, redemption, approvals, freezes and large holders of an asset.
+---
+
+RWA events tell you what happens to a real-world asset: units are issued or
+redeemed, an address is approved or frozen, a holder passes an amount, or
+someone gets a new right over the asset. They come through the same signed
+webhooks as every other event, and carry the same records as the
+[RWA API](/rwa/overview).
+
+If you have no receiver yet, start with [Your first webhook](/webhooks/quickstart).
+
+## Create the webhook
+
+A Free workspace has one Testnet endpoint, and webhooks on Mainnet need a paid plan.
+`GET /v1/rwa/assets` of the same network lists the assets that you can watch.
+
+<CodeGroup>
+
+```bash Mainnet
+# Your Mainnet webhook key
+export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
+export RWA_URL='https://api.lumeus.dev'
+export RWA_ASSET='USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC'
+```
+
+```bash Testnet
+# Your Testnet webhook key
+export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
+export RWA_URL='https://api-testnet.lumeus.dev'
+export RWA_ASSET='USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4'
+```
+
+</CodeGroup>
+
+```bash
+# Your public HTTPS receiver
+export RECEIVER_URL='https://hooks.example.com/lumeus'
+```
+
+{/* not-run: creates a webhook endpoint */}
+```bash
+curl --fail-with-body -sS "$RWA_URL/v1/webhooks" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  -H "Idempotency-Key: $(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq -n --arg target "$RECEIVER_URL" --arg asset "$RWA_ASSET" \
+    '{name: "ustry", target_url: $target, asset: $asset,
+      event_types: ["rwa.issuance", "rwa.redemption", "rwa.permission.changed", "rwa.control.changed"]}')"
+```
+
+The response is the new endpoint with its one-time `hmac_secret`. It receives
+events from about 10 seconds before it was made, never older ones.
+
+## Event types
+
+| `event_types` value | You receive |
+| --- | --- |
+| `rwa.issuance` | New units were created |
+| `rwa.redemption` | Units were redeemed, or a step of a redemption was recorded (request, done, canceled) |
+| `rwa.clawback` | The issuer took units back |
+| `rwa.forced_transfer` | Units were moved by someone with that right, not by the holder |
+| `rwa.permission.changed` | An address was approved, limited, frozen or removed, or opened or closed its trustline |
+| `rwa.holder.threshold` | A holder reached the amount you set, or fell below it |
+| `rwa.control.changed` | A right over the asset changed: admin, signers, issuer settings, code or roles |
+| `rwa.supply.mismatch` | Our [comparison with the chain](/rwa/accuracy) found a difference. Told once |
+| `rwa.lookalike.detected` | A person confirmed a token that imitates the asset |
+| `rwa.correction.published` | We [corrected](/rwa/corrections) a recorded number |
+
+One endpoint holds `rwa.*` types or other types, never both, and it stays that
+way. Use a second endpoint for `transfer` or `balance.changed`.
+
+## Filters
+
+| Filter | Matches |
+| --- | --- |
+| `asset` | One asset: `CODE:ISSUER` or a `C...` contract ID |
+| `issuer` | Every asset of an issuer: its ID from `GET /v1/rwa/issuers`, or its `G...` account |
+| `addresses` or `account` | These holders. Only for types that name one: `rwa.permission.changed`, `rwa.issuance`, `rwa.redemption`, `rwa.clawback`, `rwa.forced_transfer` and `rwa.holder.threshold` |
+| `threshold_raw` | The amount for `rwa.holder.threshold`, a whole number of the smallest unit. This type also needs `asset` |
+
+Set at least one of `asset`, `issuer` and addresses. An issuer ID that does not
+exist matches nothing, so copy it from the registry. `contract_addr`,
+`M...` addresses and `W...` addresses are not accepted here.
+
+## Payload
+
+A real `rwa.issuance` delivery:
+
+```json
+{
+  "id": "pubnet:66143308:re:293:0:1:mint",
+  "kind": "rwa",
+  "type": "rwa.issuance",
+  "network": "pubnet",
+  "ledger": 66143308,
+  "occurred_at": "2026-12-23T06:39:09Z",
+  "assets": [
+    {"asset": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC", "data_state": "ok"}
+  ],
+  "data": {
+    "id": "pubnet:66143308:re:293:0:1:mint",
+    "kind": "mint",
+    "amount": {"amount": "47.0307170", "amount_raw": "470307170", "status": "known", "source": "chain"},
+    "from": null,
+    "to": "GAIGRXLJKT6OAYYYZFBW2MY2S6D7QYSZCMBQTMS3QLLYNZV7MZMZUIE2",
+    "kind_confirmed": true,
+    "source_account": "GAUBWVCSF5BCMVQ3YCC73NY47QKHHO4AO225XXGNHE3VXQVHXJYMJJFH",
+    "transaction_hash": "03c351978a2e60661cbf064c251b1edb759e71212f0ec16149842835f8099196",
+    "operation_index": 1,
+    "ledger": 66143308,
+    "closed_at": "2026-12-23T06:39:09Z"
+  }
+}
+```
+
+- **`id`** never changes. Events come at least once and in order per endpoint,
+  so remove duplicates by `id`.
+- **`data`** is the record that the RWA API returns under the same ID, for
+  example in `/v1/rwa/assets/{asset}/lifecycle`.
+- **`assets`** names every asset that the event touches. Two assets can share
+  one list of approved holders: that is one event and one charge.
+- **`data_state`** says whether we could read the asset at that moment, and
+  whether a comparison with the chain had found a difference. See [accuracy](/rwa/accuracy#problems).
+
+### An approval or a freeze
+
+`before` and `after` have the state of the address:
+
+```json
+{
+  "type": "rwa.permission.changed",
+  "ledger": 66143341,
+  "data": {
+    "subject": "GAIGRXLJKT6OAYYYZFBW2MY2S6D7QYSZCMBQTMS3QLLYNZV7MZMZUIE2",
+    "before": {"state": "authorized", "clawback": "possible"},
+    "after": {"state": "no_trustline", "clawback": "not_possible"}
+  }
+}
+```
+
+[Permissions](/rwa/permissions) explains every state.
+
+### A holder passes an amount
+
+Send `asset`, `threshold_raw` and the type `rwa.holder.threshold`. After each
+change we compare everything the holder has of the asset with your amount:
+reaching it is `up`, falling below it is `down`. Add addresses to watch only
+these holders.
+
+```json
+{
+  "type": "rwa.holder.threshold",
+  "ledger": 66142447,
+  "data": {
+    "holder": "GBCC4DK4KJQTQ6CZVNOZTZYDHMFKZMRSXLE2JN3NWBBGEAUKZHUTDDXA",
+    "before": {"amount": "19.7797934", "amount_raw": "197797934"},
+    "after": {"amount": "0.0000000", "amount_raw": "0"}
+  },
+  "threshold": {"amount_raw": "100000000", "crossed": "down"}
+}
+```
+
+If one change of a holder could not be recorded, we cannot compare the next one
+with it. So we wait until all of the holder's balance is known again: with the next change
+that proves it, or when we have loaded the asset again and compared it with the
+chain. Then the step you missed comes as an event of its own, once:
+
+```json
+{
+  "type": "rwa.holder.threshold",
+  "ledger": 66147001,
+  "data": {
+    "before": {"amount": "250.0000000", "amount_raw": "2500000000"},
+    "after": {"amount": "40.0000000", "amount_raw": "400000000"},
+    "transaction_hash": null,
+    "before_known_to_ledger": 66143448
+  }
+}
+```
+
+It has no transaction, and the RWA API has no record with its ID. `ledger` is the one
+that told it. The holder passed your amount at some time after
+`before_known_to_ledger`, which is `null` when we cannot say since when. A holder who
+passed the amount and came back in that time gives no event. We keep up to 10,000 such
+holders for each asset; if there are ever more, read them with `GET /v1/rwa/assets/{asset}/holders`.
+
+### When the chain does not say it
+
+Sometimes the chain does not show whether a burn or a transfer was ordinary or
+forced. An endpoint that asked for `rwa.redemption`, `rwa.clawback` or
+`rwa.forced_transfer` then gets the type `rwa.movement.unconfirmed`, with
+`kind_confirmed: false` and the candidates in `possible_kinds`:
+
+```json
+{
+  "type": "rwa.movement.unconfirmed",
+  "ledger": 66142904,
+  "data": {
+    "kind": "transfer",
+    "kind_confirmed": false,
+    "possible_kinds": ["transfer", "forced_transfer"]
+  }
+}
+```
+
+You cannot subscribe to this type by itself. Your handler should have a case
+for it.
+
+### A difference with the chain
+
+`rwa.supply.mismatch` reports a difference that we measured between our records and the
+chain. It is no finding against the issuer. If a record of ours was wrong, we publish a
+[correction](/rwa/corrections).
+
+Read the asset before you act on it:
+
+- `GET /v1/rwa/assets/{asset}/coverage` costs no credits. `data_state`, `problems` and
+  `reconciliation` say what is in doubt now.
+- When the comparison itself was wrong, we take the doubt back there. No second
+  `rwa.supply.mismatch` tells you so.
+
+### When silence means nothing
+
+If you watch for clawbacks and hear nothing, you want to know that we were
+looking. Three types tell you when that changes. Every endpoint whose `asset` or
+`issuer` matches gets them, whatever event types and addresses it has. They cost
+no credits, and you cannot put them in `event_types`.
+
+| Type | Meaning |
+| --- | --- |
+| `rwa.records.stopped` | We have no records of the asset after `last_ledger`. No event of a change on the chain comes until the records resume |
+| `rwa.records.resumed` | Events come again from `first_ledger`. What happened between `last_ledger` and that ledger is not sent. [Close the gap](#close-the-gap-after-an-interruption) with the RWA API |
+| `rwa.problems.changed` | A part of the asset came into doubt or is sound again. `before` and `after` name the parts |
+
+```json
+{
+  "type": "rwa.records.stopped",
+  "ledger": 66143451,
+  "assets": [{"asset": "EXAMPLE:GA5YKBTWZHROJ6ZT5FJTDZNJZMBXIKGDHMGRMLOXZ5W6VMQ3QQ56X6UW", "data_state": "unknown"}],
+  "data": {
+    "asset": "EXAMPLE:GA5YKBTWZHROJ6ZT5FJTDZNJZMBXIKGDHMGRMLOXZ5W6VMQ3QQ56X6UW",
+    "last_ledger": 66143450,
+    "reason": "records_stopped",
+    "explanation": "Our records of this asset stopped. They begin again when its state has been loaded again."
+  }
+}
+```
+
+`reason` is `records_stopped`, or `records_ended` when we no longer record the
+asset, as in [the RWA API](/rwa/accuracy#when-the-records-of-an-asset-end).
+
+The parts are `holdings`, `permissions`, `controls` and `movements`, as in
+[problems](/rwa/accuracy#problems). While a part is in `after`, its events can be
+missing:
+
+| Part | Events that can be missing |
+| --- | --- |
+| `holdings` | `rwa.holder.threshold` |
+| `permissions` | `rwa.permission.changed` |
+| `controls` | `rwa.control.changed` |
+| `movements` | `rwa.issuance`, `rwa.redemption`, `rwa.clawback`, `rwa.forced_transfer` |
+
+An `rwa.holder.threshold` event that you do get while `holdings` is in `after` can rest on a
+balance that is in doubt. Read [the holder](/rwa/holders-supply#one-holder) before you act on it: his
+balance is `unknown` when we do not vouch for it.
+
+With `controls`, for example, a change of rights can go unnoticed:
+
+```json
+{
+  "type": "rwa.problems.changed",
+  "ledger": 66143401,
+  "data": {
+    "before": [],
+    "after": ["controls"],
+    "problems": [
+      {"affects": "controls", "code": "contract_not_understood", "first_ledger": 66143401}
+    ]
+  }
+}
+```
+
+A new doubt is told at once. That a part is sound again is told an hour after the
+last such event of the asset at the earliest, so a problem that comes and goes does
+not flood you. Until then `after` can name a part that has no entry in `problems`.
+
+The code `rows_left_out` means that we could not record a change of
+[one or more holders](/rwa/accuracy#when-a-row-of-a-holder-is-missing). Events of all
+other holders go on. The event comes once: another holder who is affected later gives no
+second one while the same parts are in doubt. When the parts are sound again, a missed
+step over your amount is sent as shown [above](#a-holder-passes-an-amount). A missed
+permission change or movement is not. If you need them, read these holders once with
+`GET /v1/rwa/assets/{asset}/permissions/{address}`.
+
+### Close the gap after an interruption
+
+`first_ledger` in `rwa.records.resumed` is the first ledger whose events you get. Our
+records begin a little earlier, with a complete state of the asset. So the gap
+between `last_ledger` and `first_ledger` has two parts:
+
+1. **Changes that the RWA API has.** Ask for the ledgers in between. The records have the
+   same `id` as events, so you can treat them alike. `RWA_URL` and `LUMEUS_KEY`
+   are those of the network of your endpoint:
+
+   {/* not-run: needs the ledgers of your event */}
+   ```bash
+   curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/lifecycle" \
+     -H "Authorization: Bearer $LUMEUS_KEY" \
+     --data-urlencode "from_ledger=$((LAST_LEDGER + 1))" \
+     --data-urlencode "to_ledger=$((FIRST_LEDGER - 1))"
+   ```
+
+   Do the same with `/permission-changes` and `/controls/history` if you watch
+   permissions or rights, and with `/holders/{address}/history` for a holder.
+2. **Ledgers without records.** They are in `coverage.gaps` of
+   `GET /v1/rwa/assets/{asset}/coverage`, and nobody can list what happened in them. Compare the
+   state on both sides instead: ask `/holders`, `/permissions/{address}` or `/controls` with
+   `as_of_ledger` set to `last_ledger`, and then to the ledger after the gap. If
+   `last_ledger` answers `409`, we gave up older records that we could not trust: take
+   the last ledger before the gap.
+
+If the event lists `problems`, the state is still being compared with the chain. Wait for
+`rwa.problems.changed` with an empty `after`, then compare.
+
+## Is my endpoint up to date?
+
+`GET /v1/webhooks/{id}` has a `rwa` block. `covered_ledger` is the ledger
+up to which every RWA event has been matched, and `state` is `current`, or
+`behind` when that ledger is more than 60 seconds old. Events of an endpoint
+that is behind are late, not lost.
+
+`incomplete_assets` lists the assets of this endpoint whose records stopped or are
+in doubt now. Read it when you create an endpoint: it gets no event about what we
+told before it was made. An empty list means that silence is good news.
+
+{/* not-run: needs your endpoint */}
+```bash
+curl --fail-with-body -sS "$RWA_URL/v1/webhooks/$SUBSCRIPTION_ID" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" | jq .rwa
+```
+
+## Credits and limits
+
+A delivered event costs 5 credits on Mainnet and nothing on Testnet.
+`rwa.records.stopped`, `rwa.records.resumed` and `rwa.problems.changed` are free and
+do not count toward the daily deliveries of the Free plan. An endpoint that is
+paused or out of credits does not get them either: look at `incomplete_assets`
+when it is active again. RWA
+endpoints and their addresses count toward the
+[webhook limits of your plan](/webhooks/overview#plans).
+
+| Status | What to do |
+| --- | --- |
+| `400` | The message names the field: a mix of `rwa.*` and other types, a holder filter with a type that names no holder, or `threshold_raw` without `asset` |
+| `402` | Mainnet webhooks need a paid plan |
+| `503` | RWA events are busy or not available for a moment. Nothing was changed. Try again |
+
+## Next
+
+- [Receive events](/webhooks/receive): verify the signature and answer in time.
+- [Recovery](/webhooks/recovery): deliveries that failed, and gaps.
+- [Permissions and rights](/rwa/permissions) and [corrections](/rwa/corrections): the records behind the events.

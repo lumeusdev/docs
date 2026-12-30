@@ -1,0 +1,231 @@
+---
+title: Streams
+sidebarTitle: Overview
+description: Receive Stellar events the moment they happen, over WebSocket or SSE.
+---
+
+A stream is one open connection on which Lumeus sends you decoded Stellar events as
+each ledger closes. A ledger is a block of transactions, and Stellar closes one about
+every 5 seconds. You say which addresses, token or contract you care about, and your
+program reads events from the connection. If the connection breaks, open it again with
+your last cursor: you get everything you missed, up to 7 days back.
+
+[Your first stream](/streams/quickstart) takes one `curl` command.
+
+## Streams, Webhooks or History
+
+All three have the same events with the same IDs, so you can combine them.
+
+| | Use it when | How it works |
+| --- | --- | --- |
+| **Streams** | A running program needs events at once: a wallet backend, a bot, a live screen behind your server | You open a connection and keep it open. No public URL needed |
+| [Webhooks](/webhooks/overview) | Your code should run only when something happens | Lumeus sends each event to your HTTPS address and tries again when it fails |
+| [History API](/history/overview) | You need the past: a list for a screen, a first import, a gap older than 7 days | You ask, page by page |
+
+`balance.changed`, `rwa.*` and `payment.updated` come through Webhooks only.
+
+## Endpoint
+
+```text
+GET https://api-testnet.lumeus.dev/v1/stream
+GET https://api.lumeus.dev/v1/stream
+```
+
+The same address speaks two protocols:
+
+- **SSE** (Server-Sent Events) is a normal HTTP answer that does not end. Any HTTP
+  client that can read an answer line by line can use it. You get it by default.
+- **WebSocket** starts when the request has `Upgrade: websocket`, which every
+  WebSocket library sends for you. Use `wss://` in the URL. Take it when you watch
+  many addresses, because the list goes into a message and not into the URL.
+
+Send your API key as `Authorization: Bearer <key>`: `lum_test_` on Testnet, `lum_live_`
+on Mainnet. Read-only keys work. The key goes into the header only; `api_key` in the
+URL is refused.
+
+## Filters
+
+| URL parameter | First message | Matches |
+| --- | --- | --- |
+| `address`, repeat it for more | `addresses`, a list | Token events where one of the addresses sends, receives or is the issuer. `G...`, `M...`, `C...`, `W...`, `B...` or `L...`, up to 1,000 |
+| `asset` | `asset` | One token: `native` (XLM) or `CODE:ISSUER` |
+| `contract` | `contract` | The events of one contract, `C...` |
+| `event_type`, repeat it for more | `event_types`, a list | `transfer`, `mint`, `burn`, `clawback`, `fee`, or the name of a contract event such as `swap`. Up to 64 |
+| `min_amount_raw`, `max_amount_raw`, `direction` | The same names | [Amount and direction](#amount-and-direction) |
+| `cursor` | `cursor` | Not a filter: where to [continue](/streams/reconnect) |
+
+An event must match every filter that you set. The rules are those of webhook
+endpoints, so the same filter gives the same events in both. Contract events such as
+`swap` never match an address: use `contract` for them.
+
+A base address (`G...` or `C...`) also matches the payments to its muxed addresses. A muxed address (`M...`
+or `W...`) matches only the payments to it, and nothing with `direction=out`, because a sender is always shown
+with its base address. A payment to a `G...` account with an ID memo counts as one to the `M...` address with
+that number.
+
+A token that goes back to its issuer is a `burn` event with the issuer in `issuer`, without `to` and without the
+`M...` address that the sender paid to. So as an issuer let your customers use a memo, and watch your `G...`
+address without `direction`: with `in` or `out` the redemption is not sent. If you filter by event type,
+include `burn`.
+
+Set at least one address, asset or contract. A stream of everything on the network is
+in the Enterprise plan; on other plans it answers `402 plan_upgrade_required`.
+
+An unknown, empty or repeated parameter answers `400`, so a typing mistake never gives
+you a stream with the wrong events.
+
+### Amount and direction
+
+"Tell me about incoming payments of 100 USDC or more" is an address, a token, a direction and a
+smallest amount:
+
+{/* not-run: a stream does not end by itself */}
+```bash
+curl -N -sS -G "https://api-testnet.lumeus.dev/v1/stream" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "address=$ACCOUNT" \
+  --data-urlencode "asset=USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" \
+  --data-urlencode direction=in \
+  --data-urlencode min_amount_raw=1000000000
+```
+
+Both limits are included. The amount is in the token's smallest unit, as in `amount_raw` of the
+event, and is sent as text. XLM and `CODE:ISSUER` tokens have 7 decimals, so 1 USDC is `10000000`
+and 100 USDC is `1000000000`. A contract token chooses its own decimals; the
+[token registry](/tokens/registry) has them.
+
+| Rule | Matches | Needs |
+| --- | --- | --- |
+| `min_amount_raw`, `max_amount_raw` | Events that move at least, or at most, this amount. Events without an amount do not match | `asset` or `contract`, because amounts of different tokens cannot be compared |
+| `direction=in` | One of your addresses receives | At least one address |
+| `direction=out` | One of your addresses sends, pays the fee, or has tokens burned or clawed back | At least one address |
+
+With a direction, an address no longer matches as the issuer. These answer `400`: a rule without what it
+needs, a smallest amount above the largest, and an amount with a decimal point, a sign or leading zeros.
+
+### Send a long list of addresses
+
+A URL has no room for hundreds of addresses. Open a WebSocket **without any URL
+parameter** and send the filter as the first message, within 10 seconds:
+
+```json
+{
+  "addresses": [
+    "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR",
+    "GAIGKM2WWDVEB4OCV3Q4YICODYWTWFZ5CDOWG7I7Y5HJW7VVFQ7BSUCL"
+  ],
+  "event_types": ["transfer"]
+}
+```
+
+With the programs from [Your first stream](/streams/quickstart), leave the parameters out of the URL and
+send this when the connection opens: `stream.on('open', () => stream.send(JSON.stringify(filter)))` in
+Node.js, `stream.send(json.dumps(filter))` in Python.
+
+With a stream of everything on the network (Enterprise), the first message is `{}`.
+
+A stream takes no second message. To change the filter, open a new stream with the
+last cursor and the new list, then close the old one.
+
+## Frames
+
+You receive events and the ends of ledgers. Over WebSocket each message is one JSON object:
+
+```json event (example values)
+{
+  "type": "event",
+  "cursor": "0022741422335614977-0000000000",
+  "event": {
+    "id": "testnet:5294900:20",
+    "kind": "token_transfer",
+    "type": "transfer",
+    "network": "testnet",
+    "ledger": 5294900,
+    "closed_at": "2026-10-20T12:08:07Z",
+    "tx_hash": "25a493371952f0f99a6ff2dabcdbb783db6062ec7e7a5933c962b836fea08a0b",
+    "tx_index": 6,
+    "operation_index": 1,
+    "asset": "native",
+    "contract_address": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "from": "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR",
+    "to": "GAIGKM2WWDVEB4OCV3Q4YICODYWTWFZ5CDOWG7I7Y5HJW7VVFQ7BSUCL",
+    "amount": "10000.0000000",
+    "amount_raw": "100000000000"
+  }
+}
+```
+
+```json ledger (example values)
+{
+  "type": "ledger",
+  "cursor": "0022741426630557695-2147483647",
+  "ledger": 5294900,
+  "closed_at": "2026-10-20T12:08:07Z"
+}
+```
+
+- **`event`** holds one event with the fields of the
+  [History API event model](/history/events).
+- **`ledger`** says that a ledger is complete. It comes after every ledger, also when
+  nothing matched. So you know that the stream lives, and you always have a fresh cursor.
+- **`cursor`** is your place in the stream. Treat it as text and do not take it apart.
+- **`delay`** comes when no newer ledger has reached us for a minute, and then about once a
+  minute. Keep the stream open: it goes on by itself, and nothing is lost. See
+  [When no ledger comes](/streams/reconnect#when-no-ledger-comes).
+- **Other types** can come later. Skip a frame whose `type` you do not know, so that your
+  program keeps running.
+
+Over SSE the same data comes as `id:`, `event:` and `data:` lines. The cursor is in `id:`
+and in `data:`, and the kind is in `event:`:
+
+```text
+id: 0022741422335614977-0000000000
+event: event
+data: {"cursor":"0022741422335614977-0000000000","event":{"id":"testnet:5294900:20", ...}}
+
+id: 0022741426630557695-2147483647
+event: ledger
+data: {"cursor":"0022741426630557695-2147483647","ledger":5294900,"closed_at":"2026-10-20T12:08:07Z"}
+```
+
+Events come in the order of the [History API](/history/events): ledger by ledger, and inside a ledger
+transaction by transaction. A transaction begins with its fee, then come its operations, each with the
+token events first and the contract events after them. If no
+ledger closes for 15 seconds, Lumeus sends an SSE comment (a line that starts with `:`)
+or a WebSocket ping, so that nothing on the way closes the connection. Your library
+answers a ping by itself.
+
+An `error` frame is the last thing you get before a stream ends early. See
+[errors and close codes](/streams/reconnect#errors-and-close-codes).
+
+## Limits
+
+| | Free | Starter | Growth | Business | Enterprise |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open streams per network | 1 | 5 | 25 | 100 | Unlimited |
+| Addresses in one stream | 10 | 100 | 1,000 | 1,000 | 1,000 |
+
+- At the limit, a new stream still opens and an older one ends with `stream_replaced`: the one with
+  the same filter, or else the oldest. So a program that lost its connection always gets back in.
+- Opening a stream counts toward the [requests per minute](/guides/rate-limits) of your
+  plan. What arrives on it does not.
+- On Testnet a stream costs no credits. It counts as at least one request for every
+  five minutes that it is open, and its data counts toward the
+  [daily Testnet caps](/guides/limits#testnet-is-free).
+- On Mainnet a stream uses credits while it is open, also when nothing matches. What was already
+  on its way to you when you close it counts too: while you read old ledgers, that can be some
+  hundreds of them. See
+  [its price](/guides/billing#prices-of-streams-and-payment-tracking). On the Free plan, Mainnet needs a
+  [card check](/guides/billing#card-check-for-mainnet-on-free).
+
+## Browsers
+
+A web page cannot open a stream itself. Browsers do not let a page add the
+`Authorization` header to a WebSocket or an `EventSource`, and a secret key does not
+belong in a page. Publishable keys (`lum_pub_`) answer `403`. Open the stream on your
+server and pass on to your pages what they should see.
+
+## Next
+
+- [Your first stream](/streams/quickstart): `curl`, JavaScript and Python.
+- [Reconnect without gaps](/streams/reconnect): cursors, errors and a client to copy.

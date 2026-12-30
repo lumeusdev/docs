@@ -1,28 +1,218 @@
 ---
 title: Coverage and recovery
-description: Find ledgers and deliveries an endpoint missed, then fill them from the Activity API.
+description: Send failed deliveries again, and fill the ledgers an endpoint missed.
 ---
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
-Use this page when your receiver may have missed events: it was down past the
-retry window, you paused the endpoint, or a limit skipped a ledger. Coverage
-tells you which ledgers were not covered and why, the delivery list shows
-which deliveries failed, and you fill the holes from the
-[Activity API](/activity/history), which holds the complete history.
+Use this page when your receiver missed events: it was down past the
+[retry window](/webhooks/receive#retries-and-timeouts), you paused the endpoint, or a limit
+skipped a ledger. Nothing is lost:
+
+| What happened | What to do |
+| --- | --- |
+| Deliveries failed (`dead`) in the last 7 days | [Send them again](#send-failed-deliveries-again) |
+| Deliveries failed longer ago | [Read the events from the History API](#fill-gaps-from-history) |
+| Ledgers were skipped, for example during a pause | [Check coverage](#check-coverage), then [fill the gaps from the History API](#fill-gaps-from-history) |
 
 <TestnetSetup />
 
 ```bash
-# Your Testnet webhook key and the subscription to work on
+# Your Testnet webhook key and the id of the endpoint to work on
 export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
 export SUBSCRIPTION_ID='paste-your-subscription-id'
 ```
 
+## Find failed deliveries
+
+A delivery that failed all its attempts is `dead`. List the failed ones, newest
+first:
+
+```bash
+curl --fail-with-body -sS -G "$API_URL/v1/webhooks/$SUBSCRIPTION_ID/deliveries" \
+  --data-urlencode status=dead \
+  --data-urlencode limit=50 \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  | jq '.deliveries[] | {id, event_id, queued_at, attempts, response_code, last_error, redeliverable}'
+```
+
+Leave out `status` to see every delivery, and add `since` (a time such as
+`2026-12-28T00:00:00Z`) to see only those queued from then on. Each delivery has
+`status` (`pending`, `delivered` or `dead`), `queued_at`, `attempts`,
+`response_code` or `last_error`, `payload_expires_at` while its payload is kept,
+`lane` (`live`, or `replay` when it was sent again) and, on paid endpoints, the
+`credits` charged, which are 0 on Testnet. A pending or failed delivery has no `credits`.
+`next_attempt_at` is set only while the delivery is pending. A delivery that you cancelled, by a change with `cancel_old` or by deleting
+the endpoint, is `dead` too, with the `last_error` `subscription control cancelled pending delivery`.
+Pass `next_cursor` back as `before` for older pages
+(`limit` up to 500). Finished deliveries stay listed for at least 90 days.
+
+## Send failed deliveries again
+
+Lumeus keeps the payload of every delivery for 7 days. Until then you can have it
+sent again, for example after your server was down. In the dashboard, open the
+endpoint, then **Deliveries**, and choose **Send again**. With the API it takes
+three calls: get a price, start the job, follow it.
+
+One job sends 1 to 128 finished deliveries again, with at most 1 MiB of payloads
+together. The endpoint must be `active`, and it runs one job at a time.
+The job sends them in the order of their delivery `id`, so an event that you have
+sent again before can arrive after a newer one. Sort by ledger if the order matters.
+
+<Steps>
+<Step title="Choose the deliveries">
+
+Read the endpoint for its version and `generation`, then list the deliveries that
+failed in the last day. `redeliverable` is `true` when the payload is still kept and
+the event did not arrive later:
+
+```bash
+export SINCE=$(jq -nr 'now - 86400 | todate')
+
+curl --fail-with-body -sS -D headers.txt "$API_URL/v1/webhooks/$SUBSCRIPTION_ID" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" > endpoint.json
+export ETAG=$(awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }' headers.txt)
+
+curl --fail-with-body -sS -G "$API_URL/v1/webhooks/$SUBSCRIPTION_ID/deliveries" \
+  --data-urlencode status=dead \
+  --data-urlencode "since=$SINCE" \
+  --data-urlencode limit=500 \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" > failed.json
+
+# One delivery for each event, oldest first, at most 128
+jq --slurpfile endpoint endpoint.json '{
+  generation: $endpoint[0].generation,
+  delivery_ids: ([.deliveries[] | select(.redeliverable)]
+    | group_by(.event_id) | map(max_by(.id).id) | sort | .[:128])
+}' failed.json > request.json
+```
+
+If `delivery_ids` in `request.json` is empty, there is nothing to send again.
+
+</Step>
+<Step title="Get the price">
+
+{/* not-run: needs failed deliveries */}
+```bash
+curl --fail-with-body -sS "$API_URL/v1/webhooks/$SUBSCRIPTION_ID/replays/quote" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  -H "If-Match: $ETAG" \
+  -H 'Content-Type: application/json' \
+  --data @request.json > quote.json
+jq '{error, maximum_credits, credits_left, credits_sufficient, recoverable_until}' quote.json
+```
+
+```json Response (200, example values for 37 deliveries on Mainnet, trimmed)
+{
+  "error": null,
+  "maximum_credits": 185,
+  "credits_left": 412000,
+  "credits_sufficient": true,
+  "recoverable_until": "2026-12-30T08:12:44Z"
+}
+```
+
+`maximum_credits` is the price when every event arrives. On Testnet it is `0`, and `credits_left` and
+`credits_sufficient` are `null`, because deliveries there cost nothing. A quote reserves nothing
+and starts nothing. When the call is refused, `error` says why.
+
+</Step>
+<Step title="Start the job">
+
+Send the same request with the `quote_sha256` of the quote. Use a new
+`Idempotency-Key` for each job; if you lose the answer, repeat the call with the
+same key and you get the same job back.
+
+{/* not-run: sends deliveries again */}
+```bash
+curl --fail-with-body -sS "$API_URL/v1/webhooks/$SUBSCRIPTION_ID/replays" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  -H "If-Match: $ETAG" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq --slurpfile quote quote.json '. + {quote_sha256: $quote[0].quote_sha256}' request.json)" \
+  > job.json
+export JOB_ID=$(jq -r .id job.json)
+```
+
+</Step>
+<Step title="Follow it">
+
+{/* not-run: needs a job */}
+```bash
+curl --fail-with-body -sS "$API_URL/v1/webhooks/$SUBSCRIPTION_ID/replays/$JOB_ID" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  | jq '{state, pending, delivered, dead, failed_delivery_ids, not_sent_delivery_ids}'
+```
+
+```json Response (200, example values)
+{
+  "state": "completed",
+  "pending": 0,
+  "delivered": 36,
+  "dead": 1,
+  "failed_delivery_ids": [48213],
+  "not_sent_delivery_ids": []
+}
+```
+
+`DELETE` on the same path cancels what was not sent yet. A delivery that was already tried without
+success is then in `failed_delivery_ids`.
+
+</Step>
+</Steps>
+
+| `state` | Meaning |
+| --- | --- |
+| `admitted` | The events are being sent |
+| `completed` | Every event arrived or failed all its attempts. `failed_delivery_ids` lists the deliveries that failed again |
+| `cancelling`, `cancelled` | You cancelled the job, or changed the URL of the endpoint with `pending_policy` `cancel_old` while it ran (`failure_code` is then `endpoint_changed`). `not_sent_delivery_ids` lists what was not sent |
+| `failed` | The job stopped early. `failure_code` says why: `credits_exhausted`, `plan_not_entitled`, or `payload_expired` when the events waited until their payloads were no longer kept. It does not continue by itself |
+
+### What your receiver gets
+
+- **The same event `id`.** An event that you already stored is recognized as a repeat, so
+  [deduplicate](/webhooks/receive#deduplicate) as always. `X-Webhook-Id` is new, `X-Webhook-Lane`
+  is `replay`, and `X-Webhook-Replay-Id` names the job.
+- **The same order within the job,** oldest first. New events arrive beside them, so an old event
+  can come after a newer one.
+- **The present URL and signing secret** of the endpoint, with the usual
+  [attempts and timeouts](/webhooks/receive#retries-and-timeouts).
+
+### What it costs
+
+An event sent again costs the same as a new delivery: 5 credits on Mainnet, nothing on
+Testnet. You pay once for each event that arrives. Failed attempts and events that never
+arrive are free.
+
+When the monthly credits run out during a job, it stops as `failed` with
+`credits_exhausted`. You pay only for the events that arrived, and
+`not_sent_delivery_ids` lists the rest: use them in a new quote after an
+[upgrade](/guides/billing#upgrade) or in the next period. Payloads are still kept for
+7 days only.
+
+On the Free plan, events sent again count toward the same 1,000 deliveries a UTC day as
+live events, so a large job early in the day can leave fewer for live events later. The
+quote says how many are left in `daily_deliveries_left`. On paid plans, each event sent
+again on Testnet counts as one of the day's [Testnet requests](/guides/limits#testnet-is-free);
+the quote says how many are left in `testnet_requests_left`.
+
+### When a call is refused
+
+| Status | Why | What to do |
+| --- | --- | --- |
+| `400` | More than 128 deliveries, more than 1 MiB of payloads, the same event twice, or a delivery that is still `pending` | Send fewer, one delivery for each event |
+| `402` | The monthly credits are used up, or the endpoint needs a paid plan again. Nothing was started | Upgrade, or wait for the next period when only the credits are used up |
+| `404` | This endpoint does not have one of the `delivery_ids` | Read its failed deliveries again |
+| `409` | Another job of this endpoint is running, the endpoint is paused, or something changed since the quote | Wait or resume the endpoint, then quote again |
+| `410` | A payload is no longer kept, or the endpoint is deleted | Read the events from the [History API](#fill-gaps-from-history) |
+| `412` | The endpoint changed since you read its `ETag` | Read the endpoint again, then quote again |
+| `429` | The job is larger than what is left today: of the deliveries on Free, of the Testnet requests on a paid plan. Nothing was sent | Send fewer, or wait until 00:00 UTC |
+
 ## Check coverage
 
 ```bash
-curl --fail-with-body -sS "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/coverage" \
+curl --fail-with-body -sS "$API_URL/v1/webhooks/$SUBSCRIPTION_ID/coverage" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" | jq '{gaps, historical_until_ledger}'
 ```
 
@@ -36,54 +226,42 @@ curl --fail-with-body -sS "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/cover
 }
 ```
 
-Each gap is an inclusive ledger range in which this endpoint matched nothing
-and delivered nothing. `historical_until_ledger` is the first ledger covered by
+Each gap is an inclusive ledger range with events this endpoint did not
+receive. For `payload_or_policy_limit`, `delivery_backlog_full` and
+`free_quota_exhausted`, the other events of the same ledgers are still
+delivered, so deduplicate when you fill the range. `historical_until_ledger` is the first ledger covered by
 live delivery (activation checkpoint + 1): use it as the exclusive
-`until_ledger` when you read earlier history from Activity. The response also
-contains the subscription itself. It keeps up to 128 gap ranges; older ones
-are merged into one `coverage_unknown_compacted` range.
+`until_ledger` when you read earlier events from the History API. The response
+also contains the endpoint itself. It keeps up to 128 gap ranges. When there are more, the oldest
+are merged into one `coverage_unknown_compacted` range, which counts as one of the 128.
 
 | `reason` | Why the ledgers were skipped | What to do |
 | --- | --- | --- |
-| `paused_by_user` | You paused the endpoint | Read the range from Activity |
-| `awaiting_activation` | The endpoint was still activating | Read the range from Activity |
-| `awaiting_subscription_slot` | The endpoint was waiting for a place under your plan's endpoint count | Delete an endpoint or upgrade, then read the range from Activity |
-| `free_quota_exhausted` | The Free plan's 1,000 deliveries for that UTC day were used | Narrow the filters or upgrade; read the range from Activity |
-| `free_webhooks_disabled` | Free webhooks were unavailable on the network | Read the range from Activity |
-| `plan_not_entitled` | Your plan no longer includes this paid endpoint, or the monthly credits are used up | Upgrade to resume (or wait for the next period); read the range from Activity |
-| `paid_webhooks_disabled` | Paid webhooks were unavailable on the network | Read the range from Activity |
-| `funding_exhausted` | A prepaid (funded) endpoint ran out of delivery capacity | Contact support; read the range from Activity |
-| `payload_or_policy_limit` | One ledger matched more than 4,096 events, or an event was over the size limit | Narrow the filters; read the range from Activity |
-| `multiple_causes` | Adjacent ledgers were skipped for different reasons | Read the range from Activity |
-| `coverage_unknown_compacted` | Old gaps were merged (`approximate: true`); coverage inside is unknown | Read the whole range from Activity |
+| `paused_by_user` | You paused the endpoint | Read the range from History |
+| `delivery_failures` | The endpoint was [paused automatically](/webhooks/lifecycle#automatic-pauses) after at least 50 dead deliveries in a row over at least 24 hours | Fix the receiver, resume the endpoint, then read the range from History |
+| `awaiting_activation` | The endpoint was still activating | Read the range from History |
+| `awaiting_subscription_slot` | The endpoint was waiting for a place under your plan's endpoint count | Delete an endpoint or upgrade, then read the range from History |
+| `free_quota_exhausted` | The Free plan's 1,000 deliveries for that UTC day were used | Narrow the filters or upgrade; read the range from History |
+| `free_webhooks_disabled` | Free webhooks were unavailable on the network | Read the range from History |
+| `plan_not_entitled` | Your plan no longer includes this paid endpoint, or on Mainnet the monthly credits are used up | Upgrade (or wait for the next period), and resume the endpoint if its `desired_state` is `paused`; read the range from History |
+| `paid_webhooks_disabled` | Paid webhooks were unavailable on the network | Read the range from History |
+| `payload_or_policy_limit` | Part of the ledger was skipped: it matched more than 4,096 events for the endpoint (or 16,384 for the organization), or an event was over the size limit | Narrow the filters; read the range from History |
+| `delivery_backlog_full` | Too many events were already waiting for this endpoint | Make the receiver answer faster or narrow the filters; read the range from History |
+| `multiple_causes` | Adjacent ledgers were skipped for different reasons | Read the range from History |
+| `coverage_unknown_compacted` | Old gaps were merged (`approximate: true`); coverage inside is unknown | Read the whole range from History |
 
-## Find failed deliveries
+## Fill gaps from History
 
-A delivery that failed all its attempts is `dead`. List deliveries newest
-first:
-
-```bash
-curl --fail-with-body -sS -G "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/deliveries" \
-  --data-urlencode limit=50 \
-  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
-  | jq '.deliveries[] | select(.status == "dead") | {id, event_id, attempts, response_code, last_error}'
-```
-
-Each delivery has `status` (`pending`, `delivered` or `dead`), `attempts`,
-`response_code` or `last_error`, `lane` (`live` or `replay`) and, on paid
-endpoints, the `credits` charged. `next_attempt_at` is set only while the
-delivery is pending. Pass `next_cursor` back as `before` for older pages
-(`limit` up to 500).
-
-## Fill gaps from Activity
-
-The Activity API has the complete history on every plan, so it can fill any
-gap or dead delivery. For a gap from `first_ledger` F to `last_ledger` L, read
-`since_ledger=F` and `until_ledger=L+1` with the same filter as the
-subscription. For the second gap above, with an account filter:
+On Testnet the History API reaches back to the start of the network on every plan.
+On Mainnet it reaches back one year on Starter and to the first ledger on Growth,
+Business and Enterprise, so fill a gap before it is older than
+[your plan's history reach](/guides/limits#plan-limits). For a gap from
+`first_ledger` F to `last_ledger` L, read `since_ledger=F` and `until_ledger=L+1`
+with the same filter as the endpoint. For the second gap above, with an account
+filter:
 
 ```bash
-curl --fail-with-body -sS -G "$ACTIVITY_URL/accounts/$ACCOUNT/activity" \
+curl --fail-with-body -sS -G "$API_URL/v1/history/accounts/$ACCOUNT" \
   --data-urlencode since_ledger=5293272 \
   --data-urlencode until_ledger=5293285 \
   --data-urlencode order=asc \
@@ -91,42 +269,24 @@ curl --fail-with-body -sS -G "$ACTIVITY_URL/accounts/$ACCOUNT/activity" \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
-Activity events have the same `id` as webhook events, so store them under the
-same `(network, id)` unique key and the ones you already have are ignored. Do
-not add `generation` to the key: Activity's `read_view.generation` and the
-webhook generation are different values (see
+History events have the same `id` as webhook events, so store them under the
+same `(network, id)` unique key and the ones you already have are ignored (see
 [Deduplicate](/webhooks/receive#deduplicate)). Follow `_links.next` until
-`range_complete` is `true`; see [Pagination](/activity/pagination).
+`range_complete` is `true`; see [Pagination](/history/pagination).
 
-## Replay
+One request reads one account, token or contract. An endpoint with a list of
+addresses needs one walk for each address.
 
-Replay redelivers events to your endpoint, signed, on the `replay` lane
-(`X-Webhook-Replay-Id` and `lane: "replay"` in the signed context). It comes
-in two kinds: stored deliveries from the last 7 days, and a short range of
-recent ledgers. Each replay is quoted first, then started with the quote's
-`quote_sha256`; see
-[Quote a redelivery](/reference/webhooks/replay/quote-a-redelivery)
-and [Quote a source replay](/reference/webhooks/replay/quote-a-source-replay)
-for the requests.
+Some events are not in the History API. Read the current state instead:
 
-Free and paid plan endpoints get `403` on every replay request (quote or
-start); fill their gaps from Activity as above:
-
-| Endpoint | Response |
+| Endpoint for | Read |
 | --- | --- |
-| Free | `403 forbidden`, `"free Testnet webhooks do not support replay"` |
-| Paid plan | `403 forbidden`, `"replays are not yet available for paid webhook endpoints"` |
-
-```json Response (403)
-{
-  "error": "free Testnet webhooks do not support replay",
-  "code": "forbidden",
-  "request_id": "req_8e94e8c6add729cafe7f44b4"
-}
-```
+| `balance.changed` | [`GET /v1/wallets/{address}/balances`](/webhooks/balance-events#start-from-the-current-balances) |
+| `rwa.*` | The records of the [RWA API](/webhooks/rwa-events#close-the-gap-after-an-interruption), which have the same IDs |
+| `payment.updated` | [`GET /v1/payments`](/payments/statuses#read-a-payment), which always shows the newest version |
 
 ## Next
 
 - [Receive and verify](/webhooks/receive): retries, timeouts and deduplication.
-- [Activity history](/activity/history): the reads used to fill gaps.
-- [Manage subscriptions](/webhooks/lifecycle): pause, resume and change filters.
+- [Account history](/history/accounts): the reads used to fill gaps.
+- [Manage webhooks](/webhooks/lifecycle): pause, resume and change filters.

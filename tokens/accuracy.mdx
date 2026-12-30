@@ -1,0 +1,127 @@
+---
+title: Accuracy and completeness
+description: How each balance and supply is determined, and how to tell when an answer is complete.
+---
+
+This page is about both the [Token API](/tokens/overview) and the
+[Wallet API](/wallets/overview): they read the same data. Every answer is the
+state of the ledger at `read_view.as_of_ledger`. Each balance says how it was
+determined (`source`, `verified`), and each list of a wallet's balances says in
+`completeness` whether the whole answer is verified. Read this page before you
+show balances as authoritative, for example in a wallet or an audit.
+
+## Read view
+
+A ledger is one block of the network, closed about every 5 seconds. `read_view`
+says which one an answer describes, so you can tell how fresh it is.
+
+| Field | Meaning |
+| --- | --- |
+| `as_of_ledger` | The answer is the state after this ledger |
+| `as_of_closed_at` | Close time of that ledger; `null` when you asked for a past ledger |
+| `bootstrap_ledger` | First ledger of the balance history on this network |
+| `network` | `testnet` or `pubnet` (Mainnet) |
+
+On Testnet, a daily check at about 05:30 UTC holds new balances back for some minutes.
+Requests are answered meanwhile, and `as_of_ledger` shows which ledger you see.
+
+## Sources
+
+| `source` | How the balance was determined | `verified` |
+| --- | --- | --- |
+| `ledger_entry` | Read from the protocol entry: account, trustline, pool share, claimable balance or SAC balance | `true` |
+| `token_storage` | A custom token's contract storage, decoded with a recognized layout (SEP-41 is the standard token interface) | `true` when the token is classified SEP-41 and its layout is recognized |
+| `simulation` | The token's `balance()` function simulated at `as_of_ledger` (only with `include=unverified`) | `false` |
+
+- **Exact:** XLM, trustlines (where an account keeps a token of an issuer), pool
+  shares, claimable balances, offers, and the balances that contracts (`C...`)
+  hold through the Stellar Asset Contract (SAC), live or archived. A `G...`
+  account's SAC balance is its trustline.
+- **Exact for the layout:** custom SEP-41 tokens that store balances in the
+  common `Balance(Address) -> i128` layout (`layout: balance_i128`). A token
+  that pays yield can report more, see [yield tokens](#yield-tokens).
+- **Not listed by default:** other custom tokens. They appear only with
+  `include=unverified`, flagged `unverified_token`.
+
+## Yield tokens
+
+`verified` says how Lumeus reads an amount: from the ledger, in a layout it
+recognizes. Some contract tokens that pay yield store shares and multiply them
+when they are asked. For such a token the contract's own `balance()` can be
+higher than `balance` here, although `verified` is `true`; the same goes for
+`supply`. Before you show or pay out a yield token, call its `balance()` with
+[`simulateTransaction`](/rpc/methods). XLM, tokens of an issuer (`CODE:ISSUER`)
+and pool shares are not affected.
+
+## Completeness block
+
+Every answer of `GET /v1/wallets/{address}/balances` carries `completeness`. The
+address in this live Mainnet answer holds one token with an unrecognized layout,
+so the answer is incomplete:
+
+```bash
+# A Mainnet key (lum_live_...) from app.lumeus.dev
+export LUMEUS_MAINNET_KEY='paste-your-lum_live_-key'
+
+curl --fail-with-body --get \
+  "https://api.lumeus.dev/v1/wallets/CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75/balances" \
+  -H "Authorization: Bearer $LUMEUS_MAINNET_KEY" \
+  --data-urlencode 'limit=3'
+```
+
+```json
+{
+  "completeness": {
+    "complete": false,
+    "verified": 3,
+    "unverified": 1,
+    "simulated": 0,
+    "simulation_skipped": 1,
+    "unverified_contracts": ["CB6PIAMD6VPZEI7CMS4PMN6RL5LBTRNAO2ICB7SFXATKKIETOWFZILW3"],
+    "note": "some balances come from tokens whose storage layout is not verified; they are excluded, add include=unverified to list them"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `complete` | `true` only when every balance is verified and no candidate token was left out |
+| `verified` | Verified non-zero balances of the address, across all pages |
+| `unverified` | Unverified non-zero balances plus candidate tokens whose storage Lumeus could not decode |
+| `simulated`, `simulation_skipped` | Candidate tokens simulated in this response, and those not simulated |
+| `unverified_contracts` | The candidate token contracts; read them with `include=unverified` |
+| `note` | A human-readable summary |
+
+With `include=unverified` the same request simulates the candidate tokens (up to
+5 per request, 1 extra credit each) and lists those with a non-zero balance as
+`source: simulation`, `verified: false`.
+
+## Archived balances
+
+Contract storage that reaches the end of its lifetime moves to the **hot
+archive**, a store for expired contract entries. The holder still owns an
+archived balance, and the network restores it automatically the next time it is
+used. Archived balances keep `archived: true` and their amount; they are never
+shown as zero, and they count toward `holder_count` and `supply`.
+
+## What is not covered
+
+- Positions inside protocols (lending deposits, the value of vault shares) are not
+  balances.
+- NFT contracts (SEP-50) are excluded from fungible lists.
+- Balance history starts at `read_view.bootstrap_ledger`. Ledgers it cannot
+  answer exactly return `409`; use a [snapshot job](/tokens/snapshots).
+
+## Together with the History API
+
+To start from a balance and follow every change, read the balances first and note
+`as_of_ledger` N. Then read the [account history](/history/accounts) from
+`since_ledger=N+1`. This gives no gaps and no double counting for `ledger_entry`
+and `token_storage` balances. The two APIs publish on their own, so a balance can
+be a few ledgers ahead of the history: an empty page then only means that the
+history has not reached that ledger yet.
+
+## Next
+
+- [Balances](/wallets/balances): the `include` parameter.
+- [Token registry](/tokens/registry#flags): `unverified_token` and other flags.

@@ -1,0 +1,968 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Lumeus Streams",
+    "version": "2026-09-15",
+    "description": "Events on Stellar as they happen, over one open connection. Sign up at https://app.lumeus.dev.\n\n- **Pricing.** On Mainnet each five minutes of an open stream cost 1 credit for every started 100 events, 100 ledgers or 64 KiB, whichever is most, and at least 1 credit. Ledgers count with and without a match: a live stream reads about 60 in five minutes, so they matter only when you continue from an old cursor (7 days cost about 1,210 credits). Testnet is free: there, each five minutes count as one request against the daily cap. Plans and limits: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer <key>`, the same keys as for the History, Token and Wallet APIs. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it. Publishable `lum_pub_…` keys and webhook keys (`whk_…`) cannot open a stream.\n- **Errors.** Before the stream opens, errors are JSON with a machine-readable code (see [errors](/guides/errors)). In an open stream an error is the last frame.\n- **Browsers.** A stream needs a secret key, so open it from your server and pass on to your app what it needs.",
+    "license": {
+      "name": "Lumeus API contract"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api-testnet.lumeus.dev",
+      "description": "Testnet (default)"
+    },
+    {
+      "url": "https://api.lumeus.dev",
+      "description": "Mainnet"
+    }
+  ],
+  "security": [
+    {
+      "Bearer": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Streams",
+      "description": "Events as they happen, over Server-Sent Events or WebSocket."
+    }
+  ],
+  "paths": {
+    "/v1/stream": {
+      "get": {
+        "operationId": "streamEvents",
+        "tags": [
+          "Streams"
+        ],
+        "summary": "Stream events",
+        "description": "Sends decoded events as they happen, over Server-Sent Events (SSE). With `Upgrade: websocket` the same route is a WebSocket.\n\n- **Filters.** Set at least one address, asset or contract. An event must match every filter that you set. `address` and `event_type` can be repeated: then one of the values must match. A stream of every event on the network needs the Enterprise plan.\n- **Frames.** `event` holds one event. `ledger` follows after each ledger, also when nothing matched. `delay` says that no newer ledger has reached us for a minute or longer: keep the stream open. `error` says why the stream ends and is the last one. A comment line comes after 15 quiet seconds: ignore it. Skip a frame of a type that you do not know.\n- **Continue.** Every event and every ledger has a cursor. Connect again with the newest one and you get each matching event once and in order, up to 7 days back. For older events use the History API with the same cursor and `order=asc`.\n- **WebSocket.** Messages hold the same JSON plus a `type` of `event`, `ledger`, `delay` or `error`. Put the filter in the URL, or send it as the first message within 10 seconds (schema StreamFilter). Leave out a field that you do not use: an empty one is refused. Any other message closes the connection. Close codes are 4000 plus the HTTP status, and 1012 for a restart.\n- **Open streams.** Your plan sets how many can be open at once on each network. One more takes the place of the oldest, or of one with the same filter, so a client that lost its network gets back in at once. The stream that ends gets the code `stream_replaced` (close code 4409): do not connect it again by itself, or two clients push each other out. An EventSource, which connects again by itself, is told to wait a minute. When streams of one workspace replace each other more than 10 times in a minute (or more often than your plan has streams, if that is more), the next one that would replace another is refused with 429.\n- **Price.** On Mainnet each five minutes of an open stream cost 1 credit for every started 100 events, 100 ledgers or 64 KiB, whichever is most, and at least 1 credit. Ledgers count with and without a match: a live stream reads about 60 in five minutes, so they matter only when you continue from an old cursor (7 days cost about 1,210 credits). Testnet is free: there, each five minutes count as one request against the daily cap.\n- The Try it button cannot show a stream: run one of the samples.",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 56,
+                "maxLength": 69
+              },
+              "maxItems": 1000,
+              "example": [
+                "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR"
+              ]
+            },
+            "description": "Events that name this address as sender, receiver or issuer: G..., M..., C..., W..., B... or L... Repeat the parameter for more, up to 1,000 and the number of your plan.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "asset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "native"
+            },
+            "description": "Events of this token: `native` or `CODE:ISSUER`."
+          },
+          {
+            "name": "contract",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^C[A-Z2-7]{55}$",
+              "example": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+            },
+            "description": "Events of this contract (C...)."
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_]{1,32}$"
+              },
+              "maxItems": 64,
+              "example": [
+                "transfer"
+              ]
+            },
+            "description": "Events of this type: transfer, mint, burn, clawback, fee or the name of a contract event. Types that begin with `balance.`, `rwa.` or `payment.` come by webhook only. Repeat the parameter for more, up to 64.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "min_amount_raw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,38})$",
+              "example": "1000000000"
+            },
+            "description": "The smallest amount, included. A whole number in the token's smallest unit, like `amount_raw` in every event: 100 USDC is 1000000000, because classic assets have 7 decimals. Needs asset or contract. Events without an amount do not match."
+          },
+          {
+            "name": "max_amount_raw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,38})$",
+              "example": "50000000000"
+            },
+            "description": "The largest amount, included. A whole number in the token's smallest unit, like `amount_raw` in every event: 100 USDC is 1000000000, because classic assets have 7 decimals. Needs asset or contract. Events without an amount do not match."
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "in",
+                "out"
+              ],
+              "example": "in"
+            },
+            "description": "As seen from the watched addresses, so it needs address. in: one of them receives (payments and mints). out: one of them sends, is burned or clawed back from, or pays a fee. A payment between two of them matches both. The issuer counts for neither."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "0022903484336570367-2147483647"
+            },
+            "description": "Continue after this cursor: one from a frame, or a `paging_token` of the History API. Without it the stream starts now, and the first frame is the end of the newest ledger, so you have a cursor at once."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "SSE only: the last cursor. An EventSource client sends it by itself when it connects again. It wins over `cursor`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "The stream, as a WebSocket. Each message is a StreamEvent, StreamLedger, StreamDelay or StreamError with a `type`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[0-9a-f]{24}$"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The stream, as Server-Sent Events. It stays open.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[0-9a-f]{24}$"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Frames of SSE. The `data` line of each one is JSON: StreamEvent, StreamLedger, StreamDelay or StreamError, as the `event` line says.",
+                  "x-frames": {
+                    "event": {
+                      "$ref": "#/components/schemas/StreamEvent"
+                    },
+                    "ledger": {
+                      "$ref": "#/components/schemas/StreamLedger"
+                    },
+                    "delay": {
+                      "$ref": "#/components/schemas/StreamDelay"
+                    },
+                    "error": {
+                      "$ref": "#/components/schemas/StreamError"
+                    }
+                  }
+                },
+                "example": "id: 0022903480041619457-0000000000\nevent: event\ndata: {\"cursor\":\"0022903480041619457-0000000000\",\"event\":{\"id\":\"testnet:5332632:21\",\"kind\":\"token_transfer\",\"type\":\"transfer\",\"network\":\"testnet\",\"ledger\":5332632,\"closed_at\":\"2026-10-22T16:32:27Z\",\"tx_hash\":\"9fac98a8924d8e7c31e8e00f331517f0fc6fafb68bd21ff5329db988eb6d2685\",\"tx_index\":4,\"operation_index\":1,\"asset\":\"native\",\"contract_address\":\"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC\",\"from\":\"GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR\",\"to\":\"GBKK3WYP4DJFKO244ZZRTR3YJ2ROQTY7VNAGTDJXJOSKO3KQZG4X5MGB\",\"amount\":\"10000.0000000\",\"amount_raw\":\"100000000000\"}}\n\nid: 0022903484336570367-2147483647\nevent: ledger\ndata: {\"cursor\":\"0022903484336570367-2147483647\",\"ledger\":5332632,\"closed_at\":\"2026-10-22T16:32:27Z\"}\n\n"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HTTP400"
+          },
+          "401": {
+            "$ref": "#/components/responses/HTTP401"
+          },
+          "402": {
+            "$ref": "#/components/responses/HTTP402"
+          },
+          "403": {
+            "$ref": "#/components/responses/HTTP403"
+          },
+          "405": {
+            "$ref": "#/components/responses/HTTP405"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409"
+          },
+          "410": {
+            "$ref": "#/components/responses/HTTP410"
+          },
+          "429": {
+            "$ref": "#/components/responses/HTTP429"
+          },
+          "503": {
+            "$ref": "#/components/responses/HTTP503"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "cURL",
+            "source": "# -N prints each frame at once. Stop with Ctrl+C.\ncurl --fail-with-body -sSN 'https://api-testnet.lumeus.dev/v1/stream?asset=native&event_type=transfer' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
+          },
+          {
+            "lang": "javascript",
+            "label": "JavaScript",
+            "source": "// Node 18+ (ES module)\nconst res = await fetch('https://api-testnet.lumeus.dev/v1/stream?asset=native&event_type=transfer', {\n  headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },\n});\nif (!res.ok) throw new Error(await res.text());\nlet cursor; // keep it: send it as ?cursor= when you connect again\nlet text = '';\nfor await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {\n  text += chunk;\n  const frames = text.split('\\n\\n');\n  text = frames.pop(); // the last frame is not complete yet\n  for (const frame of frames) {\n    const line = frame.split('\\n').find(l => l.startsWith('data: '));\n    if (!line) continue; // a comment that keeps the connection open\n    const data = JSON.parse(line.slice(6));\n    cursor = data.cursor ?? cursor;\n    if (data.event) console.log(data.event.type, data.event.amount, data.event.tx_hash);\n    else console.log(data);\n  }\n}"
+          },
+          {
+            "lang": "python",
+            "label": "Python",
+            "source": "import json\nimport os\n\nimport requests\n\nwith requests.get(\n    \"https://api-testnet.lumeus.dev/v1/stream?asset=native&event_type=transfer\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    stream=True,\n    timeout=(10, 60),  # a frame or a comment comes at least every 15 seconds\n) as res:\n    res.raise_for_status()\n    cursor = None  # keep it: send it as ?cursor= when you connect again\n    for line in res.iter_lines(chunk_size=1, decode_unicode=True):\n        if not line.startswith(\"data: \"):\n            continue\n        data = json.loads(line[6:])\n        cursor = data.get(\"cursor\", cursor)\n        if \"event\" in data:\n            print(data[\"event\"][\"type\"], data[\"event\"].get(\"amount\"), data[\"event\"][\"tx_hash\"])\n        else:\n            print(data)"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "Bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Send `Authorization: Bearer <key>`, the same keys as for the History, Token and Wallet APIs. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it. Publishable `lum_pub_…` keys and webhook keys (`whk_…`) cannot open a stream."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable message. It may change; branch on code."
+          },
+          "code": {
+            "type": "string",
+            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; History, Token, Wallet, RPC and RWA): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /v1/billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. plan_upgrade_required: 402 (Mainnet; History and RWA): the plan does not include this feature: contract-event topic search, the `/activity` feed, and RWA exports and reports on Free, or an RWA job with more rows than the plan allows. Upgrade, or ask for less. Testnet is open to every plan. history_out_of_plan: 402 (Mainnet; History and RWA): the requested history (since_ledger, from_ledger, as_of_ledger, cursor, pinned snapshot or transaction) is older than the plan's history reach; the message names the first readable ledger. Start there or upgrade. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. asset_not_covered: 404 (RWA): the asset is in the registry, but its holders, supply and controls are not recorded. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. asset_ambiguous: 409 (RWA): a code alone names no asset. Send `CODE:ISSUER` or the contract ID; `GET /v1/rwa/resolve` lists the assets that use the code. quote_expired: 409 (RWA): the quote of an export or report is older than 15 minutes. Ask for a new one. quote_mismatch: 409 (RWA): the digest is not that of the quote, or the quote is for the other route. Send quote_id and digest exactly as `POST /v1/rwa/quotes` returned them. storage_full: 409 (RWA): your files and open jobs take the space of your plan. Delete files that you have saved, or wait until they expire. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Token, Wallet): as_of_ledger is not answered from the balance history; start a snapshot job (POST /v1/snapshots) or retry later. 409 (RWA): the ledger is not recorded for this asset; the message names the ledgers that are. 409 (History): the range starts before the first ledger of this list; start at the ledger that the message names, waiting does not help. stream_replaced: 409 (Streams): your workspace opened more streams than its plan allows, so this one ended: the one with the same filter as the new stream, or else the oldest (WebSocket close code 4409). Do not reconnect automatically: the newer stream goes on. cursor_expired: 410 (Streams): the cursor is older than what the stream keeps. Read the missed events from the History API, which takes the same cursor, then connect again. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate or credit-cap limit was reached, or (History, Token, Wallet, RPC and RWA on Testnet) the daily Testnet request cap or data cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC` or `daily Testnet data cap of 1000 MB reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. concurrency_limited: 429 (History and RWA, both networks): the organization already runs as many History queries (max_concurrent_queries in /v1/plans) or RWA requests as its plan allows, or has 5 RWA exports and reports waiting or running; retry after Retry-After seconds, or run fewer at once. Not charged. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. range_not_covered: 503 (History): this list does not have the newest ledgers of the range yet. Retry after Retry-After (60) seconds. data_stale: 503 (RWA): our newest data is more than one hour old, so questions about now are not answered. Ask about a past ledger, or retry after Retry-After seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
+            "enum": [
+              "invalid_request",
+              "unauthorized",
+              "payment_required",
+              "card_required",
+              "plan_upgrade_required",
+              "history_out_of_plan",
+              "forbidden",
+              "not_found",
+              "asset_not_covered",
+              "topic_search_disabled",
+              "method_not_allowed",
+              "conflict",
+              "asset_ambiguous",
+              "quote_expired",
+              "quote_mismatch",
+              "storage_full",
+              "generation_changed",
+              "history_unavailable",
+              "stream_replaced",
+              "cursor_expired",
+              "precondition_failed",
+              "response_too_large",
+              "precondition_required",
+              "rate_limited",
+              "concurrency_limited",
+              "internal_error",
+              "not_implemented",
+              "busy",
+              "query_timeout",
+              "index_not_ready",
+              "topic_coverage",
+              "range_not_covered",
+              "data_stale",
+              "unavailable"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Identifier of this request, the same value as the X-Request-Id header. Quote it when contacting support."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Deterministic event identity: `{network}:{ledger}:{n}` for token_transfer, `{network}:{ledger}:ce:{tx}:{op}:{event}` for contract_event. History and Webhooks give the same on-chain event the same id (same decoder release), so deduplicate on (network, id); after a Testnet reset ledger numbers repeat, so start a new store."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "token_transfer",
+              "contract_event"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "transfer, mint, burn, clawback, fee, or a custom contract event name."
+          },
+          "network": {
+            "type": "string",
+            "description": "Canonical payload vocabulary: pubnet is Mainnet.",
+            "enum": [
+              "pubnet",
+              "testnet"
+            ]
+          },
+          "ledger": {
+            "type": "integer",
+            "minimum": 3
+          },
+          "closed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tx_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "tx_index": {
+            "type": "integer",
+            "description": "One-based position within the ledger."
+          },
+          "operation_index": {
+            "type": "integer",
+            "description": "One-based operation index; absent for transaction-level fee events."
+          },
+          "asset": {
+            "type": "string",
+            "description": "native or CODE:ISSUER. May be absent for custom contract tokens."
+          },
+          "contract_address": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "to_muxed_id": {
+            "type": "string",
+            "description": "Unsigned integer string, never a JavaScript number."
+          },
+          "to_muxed_address": {
+            "type": "string"
+          },
+          "to_muxed_text": {
+            "type": "string"
+          },
+          "to_muxed_hash": {
+            "type": "string"
+          },
+          "memo_type": {
+            "type": "string"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "memo_xdr": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal string; seven decimal places for Classic/SAC assets."
+          },
+          "amount_raw": {
+            "type": "string",
+            "description": "Exact signed integer string."
+          },
+          "topics": {
+            "type": "array",
+            "items": {}
+          },
+          "data": {},
+          "topics_xdr": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Base64 ScVal XDR."
+            }
+          },
+          "data_xdr": {
+            "type": "string",
+            "description": "Base64 ScVal XDR; authoritative typed representation."
+          },
+          "paging_token": {
+            "type": "string",
+            "description": "History collections only; opaque keyset cursor."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "type",
+          "network",
+          "ledger",
+          "closed_at",
+          "tx_hash",
+          "tx_index"
+        ]
+      },
+      "StreamEvent": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "description": "Place in the stream. Keep the newest one: it is where you continue. The same value as `paging_token` in the History API."
+          },
+          "event": {
+            "$ref": "#/components/schemas/Event"
+          }
+        },
+        "required": [
+          "cursor",
+          "event"
+        ],
+        "description": "One event, the same as in the History API and in webhooks."
+      },
+      "StreamLedger": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "description": "Place in the stream. Keep the newest one: it is where you continue. The same value as `paging_token` in the History API."
+          },
+          "ledger": {
+            "type": "integer",
+            "description": "The ledger that is complete.",
+            "minimum": 1
+          },
+          "closed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Close time of that ledger."
+          }
+        },
+        "required": [
+          "cursor",
+          "ledger",
+          "closed_at"
+        ],
+        "description": "The end of a ledger, sent also when nothing in it matched. You have every matching event up to here."
+      },
+      "StreamDelay": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "description": "Place in the stream. Keep the newest one: it is where you continue. The same value as `paging_token` in the History API."
+          },
+          "last_ledger": {
+            "type": "integer",
+            "description": "The newest ledger that has reached us. You have everything up to here.",
+            "minimum": 1
+          },
+          "last_closed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Close time of that ledger."
+          },
+          "seconds": {
+            "type": "integer",
+            "description": "How long ago that was.",
+            "minimum": 60
+          }
+        },
+        "required": [
+          "cursor",
+          "last_ledger",
+          "last_closed_at",
+          "seconds"
+        ],
+        "description": "No newer ledger has reached us for a minute or longer. The stream stays open and goes on by itself. Comes about once a minute until the next ledger; `cursor` is the one that you have already."
+      },
+      "StreamError": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "error"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Where to continue. Absent when the stream never began."
+          },
+          "code": {
+            "type": "string",
+            "description": "Same codes as in the Error schema."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable message. It may change; branch on code."
+          }
+        },
+        "required": [
+          "type",
+          "code",
+          "message"
+        ],
+        "description": "Why the stream ends. It is the last frame."
+      },
+      "StreamFilter": {
+        "type": "object",
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 56,
+              "maxLength": 69
+            },
+            "maxItems": 1000,
+            "description": "Events that name this address as sender, receiver or issuer: G..., M..., C..., W..., B... or L..."
+          },
+          "asset": {
+            "type": "string",
+            "description": "Events of this token: `native` or `CODE:ISSUER`."
+          },
+          "contract": {
+            "type": "string",
+            "pattern": "^C[A-Z2-7]{55}$",
+            "description": "Events of this contract (C...)."
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_]{1,32}$"
+            },
+            "maxItems": 64,
+            "description": "Events of this type: transfer, mint, burn, clawback, fee or the name of a contract event. Types that begin with `balance.`, `rwa.` or `payment.` come by webhook only."
+          },
+          "min_amount_raw": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,38})$",
+            "description": "The smallest amount, included. A whole number in the token's smallest unit, like `amount_raw` in every event: 100 USDC is 1000000000, because classic assets have 7 decimals. Needs asset or contract. Events without an amount do not match."
+          },
+          "max_amount_raw": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,38})$",
+            "description": "The largest amount, included. A whole number in the token's smallest unit, like `amount_raw` in every event: 100 USDC is 1000000000, because classic assets have 7 decimals. Needs asset or contract. Events without an amount do not match."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "in",
+              "out"
+            ],
+            "description": "As seen from the watched addresses, so it needs address. in: one of them receives (payments and mints). out: one of them sends, is burned or clawed back from, or pays a fee. A payment between two of them matches both. The issuer counts for neither."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Continue after this cursor."
+          }
+        },
+        "additionalProperties": false,
+        "description": "First message of a WebSocket that has no URL parameters."
+      }
+    },
+    "responses": {
+      "HTTP400": {
+        "description": "Invalid input: a wrong filter, an unknown, repeated or empty parameter, a body, or a cursor that is not valid or is ahead of the network (code invalid_request).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Unknown query parameter": {
+                "summary": "Unknown query parameter",
+                "value": {
+                  "code": "invalid_request",
+                  "error": "unknown query parameter \"foo\"; supported: address, asset, contract, event_type, min_amount_raw, max_amount_raw, direction, cursor",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Amount without a token": {
+                "summary": "Amount without a token",
+                "value": {
+                  "code": "invalid_request",
+                  "error": "min_amount_raw needs asset or contract, because amounts of different tokens cannot be compared",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Invalid cursor": {
+                "summary": "Invalid cursor",
+                "value": {
+                  "code": "invalid_request",
+                  "error": "invalid cursor; send one from a frame of a stream or a paging_token of the History API",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "HTTP401": {
+        "description": "Missing, invalid, revoked or expired key, or a key for the other network (code unauthorized). Keys work only on the network they were created for.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "unauthorized",
+              "error": "missing credentials",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "HTTP402": {
+        "description": "The plan does not cover this stream. plan_upgrade_required, on both networks: it has no address, asset or contract, or more addresses than your plan watches. Mainnet only: the monthly credits are used up (payment_required), or a Free workspace has not verified a card (card_required).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "No filter": {
+                "summary": "No filter",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "a stream needs at least one address, asset or contract; streams of every event on the network are in the Enterprise plan; upgrade at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Too many addresses": {
+                "summary": "Too many addresses",
+                "value": {
+                  "code": "plan_upgrade_required",
+                  "error": "a stream of your plan watches at most 10 addresses; use fewer or upgrade at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Monthly credits used up": {
+                "summary": "Monthly credits used up",
+                "value": {
+                  "code": "payment_required",
+                  "error": "monthly credits used up - upgrade your plan at https://app.lumeus.dev/plans or contact hello@lumeus.dev",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "No verified card": {
+                "summary": "No verified card",
+                "value": {
+                  "code": "card_required",
+                  "error": "verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "HTTP403": {
+        "description": "Publishable keys cannot open a stream (code forbidden).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "forbidden",
+              "error": "streams are for servers and do not take publishable keys (lum_pub_); use a secret lum_ key on your server",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "HTTP405": {
+        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "method_not_allowed",
+              "error": "method POST is not allowed on /v1/stream; allowed: GET",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "HTTP409": {
+        "description": "Only inside an open stream, as its last frame (code stream_replaced): a newer stream of your workspace took its place, because your plan has no more open streams. Do not connect again by itself.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "stream_replaced",
+              "error": "a newer stream took the place of this one: your plan allows 5 at the same time on each network; do not connect again without closing one, or upgrade at https://app.lumeus.dev/plans",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "HTTP410": {
+        "description": "The cursor is older than the 7 days that a stream keeps (code cursor_expired). Read the events since then from the History API with the same cursor and `order=asc`, then connect with the last cursor you got.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "cursor_expired",
+              "error": "the cursor is older than what a stream keeps; read the events since then from the History API (/v1/history) with the same cursor and order=asc, then connect with the last cursor you got",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "HTTP429": {
+        "description": "Too many requests: a new stream counts as one request, against the rate limit of your plan and on Testnet also against the daily Testnet request and data caps (rate_limited). Also when your streams keep replacing each other. Wait Retry-After seconds. A rate_limited answer whose Retry-After is greater than 60 is the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "Rate limit": {
+                "summary": "Rate limit",
+                "value": {
+                  "code": "rate_limited",
+                  "error": "rate limit exceeded",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Streams replace each other": {
+                "summary": "Streams replace each other (Retry-After: 60)",
+                "value": {
+                  "code": "rate_limited",
+                  "error": "your streams replace each other all the time: your plan allows 5 at the same time on each network; close the ones that you do not need, or upgrade at https://app.lumeus.dev/plans",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              },
+              "Daily Testnet cap": {
+                "summary": "Daily Testnet request cap (Retry-After: seconds until 00:00 UTC)",
+                "value": {
+                  "code": "rate_limited",
+                  "error": "daily Testnet request cap of 10000 reached; resets at 00:00 UTC",
+                  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "HTTP503": {
+        "description": "The stream is not available for a moment, or it is behind the network and has not reached your cursor (code unavailable). Wait Retry-After seconds and connect again with the last cursor.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "unavailable",
+              "error": "the stream is temporarily unavailable; connect again with the last cursor",
+              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
+            "schema": {
+              "type": "string",
+              "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  }
+}

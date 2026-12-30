@@ -193,8 +193,8 @@ operations.
 | --- | --- | --- |
 | `PENDING` | The node accepted the transaction | Poll `getTransaction` with the hash. |
 | `DUPLICATE` | The node already has this transaction | Poll `getTransaction` with the hash. |
-| `TRY_AGAIN_LATER` | The node could not accept it now | Resend the same signed envelope after a few seconds. |
-| `ERROR` | The transaction was rejected | Decode `errorResultXdr`; fix and rebuild. |
+| `TRY_AGAIN_LATER` | The node did not take it now; costs nothing | Resend the same signed envelope after a few seconds. If you sent it before, ask `getTransaction` first. |
+| `ERROR` | The node rejected it; costs the normal price | On the first send: decode `errorResultXdr`, fix and rebuild. If you sent this envelope before, [look it up first](#if-the-send-times-out): it may be on the ledger already. |
 
 | `getTransaction` status | Meaning |
 | --- | --- |
@@ -204,7 +204,11 @@ operations.
 
 ## If the send times out
 
-If `sendTransaction` reached the node but its answer was lost, Lumeus returns
+**After any `502`, `503` or `504` for a send, or a broken connection, look the transaction up by its hash before you send
+again.** Compute the hash from the signed envelope before the first send, so that you
+have it in every case.
+
+If `sendTransaction` may have reached the node but its answer was lost, Lumeus returns
 `503` with `error.data` `submission_outcome_unknown` and the hash in
 `error.transaction_hash`:
 
@@ -214,13 +218,22 @@ If `sendTransaction` reached the node but its answer was lost, Lumeus returns
 
 1. Poll `getTransaction` with that hash (or the hash you computed before
    sending) until it is found or the transaction's time bound has passed.
-2. If you resend, send the same signed envelope. The node answers `DUPLICATE`,
-   so it cannot apply twice.
+2. If you resend, send the same signed envelope. It cannot apply twice, because its
+   sequence number is used up the first time. The answer to a second send does not say
+   what happened to the first: it can be `DUPLICATE`, `TRY_AGAIN_LATER` or `ERROR` with
+   `txBAD_SEQ`, also when the first one is on the ledger. Only `getTransaction` tells you.
 3. Do not build a new transaction with a new sequence number until the first
    one has expired.
 
-For retry-safe requests with an `Idempotency-Key`, see
-[idempotency and recovery](/guides/idempotency).
+When the node could not be reached at all, the code is `unavailable` and the message
+says that the transaction was not sent: send the same signed envelope again after
+`Retry-After` seconds.
+
+In a batch every send has its own outcome. An accepted one keeps its result, and one
+whose answer was lost has its own error with its own hash, while the batch answers `200`.
+
+When a simulation answers with the error `-32004`, the node is busy: wait a few seconds
+and simulate again.
 
 ## Next
 

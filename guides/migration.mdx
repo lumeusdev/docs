@@ -1,0 +1,126 @@
+---
+title: Move to the new paths
+description: Every old API path with the new path that replaces it.
+---
+
+Every product now has its own path on one API host per network. If your code
+calls one of the old paths below, change the host and the path. The answers,
+your keys, credits and limits stay the same. The new History paths are stricter in one thing: they
+refuse a parameter that is empty or badly encoded, which the old ones ignore. The old and the new paths work side
+by side, so you can move one call at a time.
+
+Before:
+
+{/* not-run: an old path, shown for comparison */}
+
+```bash
+curl "https://assets-testnet.lumeus.dev/accounts/$ACCOUNT/holdings" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+After:
+
+```bash
+curl "https://api-testnet.lumeus.dev/v1/wallets/$ACCOUNT/balances" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+## What changed
+
+| | Before | Now |
+| --- | --- | --- |
+| Host of tokens and wallets | `assets-testnet.lumeus.dev`, `assets.lumeus.dev` | `api-testnet.lumeus.dev`, `api.lumeus.dev` |
+| Host of webhooks | `webhooks-testnet.lumeus.dev`, `webhooks.lumeus.dev` | `api-testnet.lumeus.dev`, `api.lumeus.dev` |
+| Host of history, account and RPC | `api-testnet`, `api`, `rpc-testnet` and `rpc` on `lumeus.dev` | The same |
+| Names | Activity API | [History API](/history/overview) |
+| | Assets API | [Token API](/tokens/overview) and [Wallet API](/wallets/overview) |
+| Paging in history | `generation` and `snapshot_ledger` | Not needed. Follow `_links.next.href` as it is |
+
+- **Links:** the links in an answer use the style of the path that you called, so
+  paging that you start on a new path stays on new paths.
+- **Webhook keys:** the same `whk_` keys work. Only the path to manage them is new.
+  On the API host, `/v1/keys` manages `lum_` keys.
+- **Webhook endpoints:** your endpoints, their IDs and signing secrets stay. A
+  subscription that you made on an old path is the same one on the new path.
+- **Browser keys:** a publishable key may call the new paths of the routes that it
+  could call before.
+
+RPC and the RWA API have no old paths. The routes for your workspace, keys, usage
+and logs (`/v1/me`, `/v1/keys`, `/v1/usage`, `/v1/logs`, `/v1/plans`) did not move.
+
+## History API
+
+The host stays the same.
+
+| Old | New |
+| --- | --- |
+| `GET /accounts/{id}/activity` | `GET /v1/history/accounts/{address}` |
+| `GET /assets/{asset}/activity` | `GET /v1/history/tokens/{token}` |
+| `GET /contracts/{id}/activity` | `GET /v1/history/contracts/{contract}` |
+| `GET /transactions/{hash}/activity` | `GET /v1/history/transactions/{hash}/events` |
+| `GET /accounts/{id}/contract-events` | `GET /v1/history/accounts/{address}/contract-events` |
+| `GET /transactions/{hash}` | `GET /v1/history/transactions/{hash}` |
+
+## Token API
+
+| Old, on the `assets` hosts | New |
+| --- | --- |
+| `GET /assets` | `GET /v1/tokens` |
+| `GET /assets/{asset}` | `GET /v1/tokens/{token}` |
+| `GET /assets/{asset}/holders` | `GET /v1/tokens/{token}/holders` |
+| `GET /assets/{asset}/holders/{address}` | `GET /v1/tokens/{token}/holders/{address}` |
+| `POST /snapshots` | `POST /v1/snapshots` |
+| `GET /snapshots/{id}` | `GET /v1/snapshots/{id}` |
+
+## Wallet API
+
+| Old, on the `assets` hosts | New |
+| --- | --- |
+| `GET /accounts/{address}/holdings` | `GET /v1/wallets/{address}/balances` |
+| `GET /accounts/{address}/claimable-balances` | `GET /v1/wallets/{address}/claimable-balances` |
+| `GET /accounts/{address}/offers` | `GET /v1/wallets/{address}/offers` |
+| `GET /accounts/{address}/allowances` | `GET /v1/wallets/{address}/allowances` |
+
+## Webhooks
+
+| Old, on the `webhooks` hosts | New |
+| --- | --- |
+| `POST /v1/keys` | `POST /v1/webhooks/keys` |
+| `GET /v1/keys` | `GET /v1/webhooks/keys` |
+| `DELETE /v1/keys/{id}` | `DELETE /v1/webhooks/keys/{id}` |
+| `POST /v1/subscriptions` | `POST /v1/webhooks` |
+| `GET /v1/subscriptions` | `GET /v1/webhooks` |
+| `GET /v1/subscriptions/{id}` | `GET /v1/webhooks/{id}` |
+| `PATCH /v1/subscriptions/{id}` | `PATCH /v1/webhooks/{id}` |
+| `DELETE /v1/subscriptions/{id}` | `DELETE /v1/webhooks/{id}` |
+| `PATCH /v1/subscriptions/{id}/addresses` | `PATCH /v1/webhooks/{id}/addresses` |
+| `PUT /v1/subscriptions/{id}/addresses` | `PUT /v1/webhooks/{id}/addresses` |
+| `GET /v1/subscriptions/{id}/coverage` | `GET /v1/webhooks/{id}/coverage` |
+| `GET /v1/subscriptions/{id}/deliveries` | `GET /v1/webhooks/{id}/deliveries` |
+| `POST /v1/subscriptions/{id}/tests` | `POST /v1/webhooks/{id}/tests` |
+| `GET /v1/subscriptions/{id}/tests/{test}` | `GET /v1/webhooks/{id}/tests/{test}` |
+| `POST /v1/subscriptions/{id}/signing-key/rotate` | `POST /v1/webhooks/{id}/signing-key/rotate` |
+| `POST /v1/subscriptions/{id}/signing-key/revoke-previous` | `POST /v1/webhooks/{id}/signing-key/revoke-previous` |
+| `POST /v1/subscriptions/{id}/replays/quote` | `POST /v1/webhooks/{id}/replays/quote` |
+| `POST /v1/subscriptions/{id}/replays` | `POST /v1/webhooks/{id}/replays` |
+| `GET /v1/subscriptions/{id}/replays/{job}` | `GET /v1/webhooks/{id}/replays/{job}` |
+| `DELETE /v1/subscriptions/{id}/replays/{job}` | `DELETE /v1/webhooks/{id}/replays/{job}` |
+
+## Billing
+
+| Old | New |
+| --- | --- |
+| `GET /billing/status` | `GET /v1/billing/status` |
+| `POST /billing/checkout` | `POST /v1/billing/checkout` |
+| `POST /billing/card` | `POST /v1/billing/card` |
+| `GET /billing/subscription` | `GET /v1/billing/subscription` |
+| `POST /billing/portal` | `POST /v1/billing/portal` |
+
+## Paths without a replacement
+
+| Old path | Use instead |
+| --- | --- |
+| `GET /activity` | [Streams](/streams/overview) for new events as they happen, on every plan with a filter by address, token or contract. For the past, use the history of an [account, token or contract](/history/overview#routes) |
+| `POST /v1/subscriptions/{id}/source-replays` and its `/quote` | [Send failed deliveries again](/webhooks/recovery#send-failed-deliveries-again), or read the missed ledgers from the [History API](/history/accounts); events have the same `id` |
+| `POST /billing/topup` | `POST /v1/billing/checkout` to [buy a plan](/guides/billing#upgrade). The old route answers `409` |
+| `POST /billing/subscription`, `POST /billing/subscription/preview`, `POST /billing/subscription/resume` | `POST /v1/billing/portal`, which opens Stripe's page to [change, cancel or keep a plan](/guides/billing#change-or-cancel-a-plan). The old routes answer `409` |

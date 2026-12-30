@@ -1,0 +1,259 @@
+---
+title: Payment statuses
+description: What waiting, partly paid, paid, overpaid, expired and paid late mean.
+---
+
+A payment has one status at a time. This page says what each one means, what to do, and how to
+hear about changes without asking.
+
+| `status` | Meaning | What to do |
+| --- | --- | --- |
+| `waiting` | Nothing has come yet, and there is time left | Show the address, the reference and the amount. Do not go on yet |
+| `partly_paid` | Some money came in time, but not enough | Show what is missing: `amount` minus `amount_received`. Do not go on yet |
+| `paid` | The exact amount came in time | Go on: pay out, deliver or close the invoice |
+| `overpaid` | The amount came in time, and there is more than you asked for | Go on as with `paid`. Send the rest back or keep it as credit; the difference is `amount_received` minus `amount` |
+| `expired` | The time is over and the amount is not complete | Free what you held for it. If `amount_received` is not zero, the payer sent something: send it back or ask |
+| `paid_late` | The amount is complete, but at least a part of it came after `expires_at` | Decide: go on if your price or rate still holds, or send it back. `amount_received` can be more than `amount` |
+| `cancelled` | You stopped it | Nothing. Money that came before is still in `amount_received`: send it back |
+
+`paid` can still change. A second payment with the same reference makes it `overpaid`, and an `expired`
+payment becomes `paid_late` when the rest arrives: `expired` is not final. It becomes `paid` when you
+[assign money](/payments/matching#assign-a-payment-by-hand) that had come in time. So let your code react to
+the newest status, and act on each payment once.
+
+Lumeus never sends money back. You do that from your own wallet. Before you do, ask the payer for an
+address: many people pay from an exchange, and `from` is then the exchange's shared account.
+For money that you claimed, `from` is the ID of the claimable balance, not the payer.
+
+## Read a payment
+
+Set these once in your terminal. Create the key at [app.lumeus.dev](https://app.lumeus.dev), and take the
+payment ID from [your first tracked payment](/payments/quickstart):
+
+```bash
+export LUMEUS_API_KEY='paste-your-lum_test_-key'
+export LUMEUS_URL='https://api-testnet.lumeus.dev'
+export PAYMENT_ID='paste-your-payment-id'
+```
+
+{/* not-run: needs your payment */}
+```bash
+curl --fail-with-body -sS "$LUMEUS_URL/v1/payments/$PAYMENT_ID" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+```json Response (200, example values)
+{
+  "id": "pay_zmyrsbffbrbuii4p4jvk372kgi",
+  "order_id": "inv-1043",
+  "status": "partly_paid",
+  "version": 2,
+  "address": "GBPOBSQMOBQBNE43WCGTX2YNDXIX2LJULDDVBGXENPWUJR65U4ADOQZ7",
+  "memo_type": "id",
+  "memo": "1043",
+  "token": "TS100:GAR6W7CU3LEJXPNY4YGEO7T22NRY3VIKQWF6L6NWL532GQVSN6BHJRBL",
+  "amount": "25.0000000",
+  "amount_raw": "250000000",
+  "amount_received": "10.0000000",
+  "amount_received_raw": "100000000",
+  "amount_late": "0.0000000",
+  "amount_late_raw": "0",
+  "amount_clawed_back": "0.0000000",
+  "amount_clawed_back_raw": "0",
+  "counts_from_ledger": 6494537,
+  "created_at": "2026-12-28T22:19:05.286428Z",
+  "expires_at": "2026-12-28T23:19:05Z",
+  "payment_count": 1,
+  "payments": [
+    {
+      "event_id": "testnet:6494537:90",
+      "tx_hash": "42f19dadc9292cfd9ab0717800994babf4fa62cabfb317eaf623d7f13cfdcbd1",
+      "ledger": 6494537,
+      "closed_at": "2026-12-28T22:19:06Z",
+      "from": "GCUOETNGQUT6V4IGNH5JGAZPU77XGQOBC54NJF6DHU5QXMCOQXPJBZCL",
+      "amount": "10.0000000",
+      "amount_raw": "100000000",
+      "late": false,
+      "matched_by_hand": false
+    }
+  ],
+  "claimable_count": 0,
+  "claimable": [],
+  "clawback_count": 0,
+  "clawbacks": [],
+  "details_removed": false,
+  "read_view": {
+    "network": "testnet",
+    "as_of_ledger": 6494537,
+    "as_of_closed_at": "2026-12-28T22:19:06Z"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Goes up when Lumeus stores a change, normally by one. An answer can show `expired` or a new clawback a little earlier, still with the old number. Take an answer whose version is the same or higher, never a lower one. With the same version, the higher `read_view.as_of_ledger` is newer |
+| `amount_received` | All money that counts for this payment, in time or late |
+| `amount_late` | The part of `amount_received` that came after `expires_at` |
+| `amount_clawed_back` | Money that the token's issuer took back. It is not subtracted from `amount_received` |
+| `counts_from_ledger` | The first ledger whose payments count |
+| `payments` | The payments that count, newest first. `payment_count` is their number |
+| `claimable` | Money that waits for you to [claim it](/payments/matching#claimable-balances). `claimable_count` is the number of entries |
+| `clawbacks` | The [clawbacks](#clawbacks), newest first. `clawback_count` is their number |
+| `details_removed` | `true` when old entries were deleted from the lists. That happens when an entry is 90 days old and the payment has been closed (no longer `waiting` or `partly_paid`) for 90 days. All amounts, `payment_count` and `clawback_count` stay, so an empty list does not mean that nothing arrived. `claimable_count` goes down with its list. A clawback after that is not reported on the payment |
+
+The three lists hold the newest 25 entries, and in the event `payment.updated` only the newest 3. Money that you just
+assigned by hand is always listed in that answer and event, also when it is older. The counts say
+how many there are, and the amounts always count all of them. For a contract token, only
+the `_raw` amounts are there.
+
+## Amounts are exact
+
+Lumeus compares exact numbers and rounds nothing. If you ask for 25 and get 24.9999999, the payment is
+`partly_paid`. That can happen when an exchange takes its fee from the amount. If you accept small differences,
+decide that in your own code from `amount_received_raw`. These are whole numbers, too large for a normal
+number in JavaScript, so use `BigInt`:
+
+```javascript
+const missing = BigInt(payment.amount_raw) - BigInt(payment.amount_received_raw);
+const goodEnough = missing <= 100000n; // 0.01 of a token with 7 decimals
+```
+
+An invoice can be paid in several parts. They add up.
+
+## Late payments
+
+A payment is in time if its ledger closed at or before `expires_at`. The network's clock decides, not the
+moment when Lumeus saw it. So a payment that came in time stays in time, also when it is read later.
+
+Money that comes later still counts, as `late`. Lumeus shows it instead of hiding it, because it is on your
+account and the payer will ask about it.
+
+## What `waiting` really says
+
+Every answer has a `read_view`. It says up to which ledger Lumeus has read the network:
+`as_of_ledger`, which closed at `as_of_closed_at`. Normally that is a few seconds ago.
+
+`waiting` means: **not paid up to that ledger.** If `as_of_closed_at` is minutes old, a payer who says "I
+paid" can be right. Show "we are checking" and not "you did not pay". Before you give up a transfer or close an
+invoice as unpaid, make sure that `as_of_closed_at` is later than `expires_at`. The status `expired`
+follows this rule by itself: it comes only after Lumeus has read past `expires_at`.
+
+## Clawbacks
+
+Some tokens let their issuer take them back from an account. This is called a clawback, and the issuer must
+have allowed it for the token. XLM cannot be clawed back.
+
+If that happens to money of a payment, the `status` stays and `amount_clawed_back` goes up. The network does
+not say which payment was taken back, only how much. Lumeus counts it against the newest payments first, so each
+entry in `clawbacks` says `"attribution": "estimated"`. If you have not paid out yet, look at it before you
+do.
+
+## Cancel a payment
+
+This works while a payment is open. If the one from the quickstart is paid already, create another one first:
+
+{/* not-run: cancels a payment */}
+```bash
+curl --fail-with-body -sS -X POST "$LUMEUS_URL/v1/payments/$PAYMENT_ID/cancel" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+You can cancel a payment that is `waiting` or `partly_paid`; others answer `409 conflict`. A second cancel
+changes nothing and costs a read, 5 credits. Cancelling does not stop anybody from paying. Money that comes afterwards is an
+[unmatched payment](/payments/matching#unmatched-payments) with the reason `payment_cancelled`.
+When all payments of an address are cancelled and none ever got money, Lumeus stops watching the address after 7 days, and money that comes later is
+[not seen](/payments/matching#what-counts).
+
+## Get a webhook for every change
+
+Instead of asking again and again, let Lumeus call you. A webhook endpoint for `payment.updated` gets a
+signed request for every new `version` of every payment in your workspace on that network. The same request can come
+more than once, and events are skipped while the endpoint is paused. Creating a payment
+sends nothing. The endpoint gets changes from the moment you make it, not older ones.
+
+Set it up in the dashboard at [app.lumeus.dev](https://app.lumeus.dev), under **Webhooks**. You must be signed
+in, and a `whk_` key cannot create, read or change such an endpoint: it answers `403`. The reason is that these
+events tell about your payments, while `whk_` keys often sit in the settings of many servers. Such an endpoint
+takes no filters and carries no other event types.
+
+On Mainnet each delivered event costs [5 credits](/guides/billing), and webhooks need a paid plan. The Free plan has one
+webhook endpoint, on Testnet, with up to 1,000 deliveries a day. After that it pauses until 00:00 UTC, and the events of
+that time are skipped: read your payments afterwards.
+
+```json payment.updated (example values)
+{
+  "id": "testnet:payment:pay_zmyrsbffbrbuii4p4jvk372kgi:2",
+  "kind": "payment",
+  "type": "payment.updated",
+  "network": "testnet",
+  "ledger": 6494537,
+  "occurred_at": "2026-12-28T22:19:06Z",
+  "data": {
+    "id": "pay_zmyrsbffbrbuii4p4jvk372kgi",
+    "order_id": "inv-1043",
+    "status": "partly_paid",
+    "version": 2,
+    "address": "GBPOBSQMOBQBNE43WCGTX2YNDXIX2LJULDDVBGXENPWUJR65U4ADOQZ7",
+    "memo_type": "id",
+    "memo": "1043",
+    "token": "TS100:GAR6W7CU3LEJXPNY4YGEO7T22NRY3VIKQWF6L6NWL532GQVSN6BHJRBL",
+    "amount": "25.0000000",
+    "amount_raw": "250000000",
+    "amount_received": "10.0000000",
+    "amount_received_raw": "100000000",
+    "amount_late": "0.0000000",
+    "amount_late_raw": "0",
+    "amount_clawed_back": "0.0000000",
+    "amount_clawed_back_raw": "0",
+    "counts_from_ledger": 6494537,
+    "created_at": "2026-12-28T22:19:05.286428Z",
+    "expires_at": "2026-12-28T23:19:05Z",
+    "payment_count": 1,
+    "payments": [
+      {
+        "event_id": "testnet:6494537:90",
+        "tx_hash": "42f19dadc9292cfd9ab0717800994babf4fa62cabfb317eaf623d7f13cfdcbd1",
+        "ledger": 6494537,
+        "closed_at": "2026-12-28T22:19:06Z",
+        "from": "GCUOETNGQUT6V4IGNH5JGAZPU77XGQOBC54NJF6DHU5QXMCOQXPJBZCL",
+        "amount": "10.0000000",
+        "amount_raw": "100000000",
+        "late": false,
+        "matched_by_hand": false
+      }
+    ],
+    "claimable_count": 0,
+    "claimable": [],
+    "clawback_count": 0,
+    "clawbacks": [],
+    "details_removed": false
+  }
+}
+```
+
+`data` is the payment as the API shows it, without `read_view` and with shorter lists. When more than 3 payments
+arrive at once, [read the payment](#read-a-payment) for the others. In your receiver:
+
+1. [Verify the signature](/webhooks/receive) first. Without that, `paid` proves nothing.
+2. Keep the highest `version` for each payment and ignore a lower one: a retried delivery can arrive after a
+   newer one.
+   If you also read payments with the API, keep an answer when an event with the same `version` arrives later:
+   the answer is at least as new. It can already say `expired` where the event still says `partly_paid`.
+3. Pay out or deliver once for each `order_id`, also when the event comes twice.
+
+An endpoint gets [one event at a time](/webhooks/overview#how-many-events-an-endpoint-can-take). When thousands of
+payments expire in the same second, their events arrive one after another, and a `paid` event waits behind them. So
+answer before you process the event, and give payments that you create together different `expires_at` times.
+A second endpoint does not help: it gets the same events. `GET /v1/payments/{id}` always has the newest status.
+
+Signatures, retries and limits are those of all [webhooks](/webhooks/receive). If your receiver was down for
+long, read your payments with `GET /v1/payments` and take the status from there. You can also have failed
+deliveries [sent again](/webhooks/recovery#send-failed-deliveries-again) from the dashboard for 7 days. An
+endpoint that was down longer can miss events for good, so read your payments once a day too.
+
+## Next
+
+- [How payments are matched](/payments/matching): which money counts.
+- [Receive and verify](/webhooks/receive): a receiver to copy.
+- [Error codes](/guides/errors)

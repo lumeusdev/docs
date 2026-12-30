@@ -1,15 +1,22 @@
 ---
 title: Methods
-description: The 12 supported methods, their parameters, limits and credits.
+description: The 12 stable methods, their parameters, limits and credits.
 ---
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
-Lumeus RPC supports the 12 Stellar RPC methods below, all through `POST /`.
+Lumeus RPC supports the 12 stable Stellar RPC methods below, all through `POST /`.
+Any other path answers `404` and costs nothing.
 Results match [Stellar RPC](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods);
 this page lists what Lumeus adds: required parameters, limits and credits.
 
+`queryEvents`, a beta method of Stellar RPC, is not served yet and answers `-32601`;
+use `getEvents`.
+
 ## Supported methods
+
+**Credits** is the price before the size of the answer, which adds one credit per started
+64 KiB. For most calls that is one more credit. For whole ledgers it is most of the price.
 
 | Method | What it does | Required params | Credits | Limits |
 | --- | --- | --- | --- | --- |
@@ -17,17 +24,23 @@ this page lists what Lumeus adds: required parameters, limits and credits.
 | [`getNetwork`](/api/rpc/getNetwork) | Network passphrase and protocol version | none | 1 | |
 | [`getVersionInfo`](/api/rpc/getVersionInfo) | Node and Core versions | none | 1 | |
 | [`getFeeStats`](/api/rpc/getFeeStats) | Recent inclusion fee percentiles | none | 1 | |
-| [`getLatestLedger`](/api/rpc/getLatestLedger) | Latest ledger with header and close metadata XDR | none | 1 | Result can be several MB; use `getHealth` for the tip |
+| [`getLatestLedger`](/api/rpc/getLatestLedger) | Latest ledger with header and close metadata XDR | none | 1, on Mainnet about 20 to 50 with the size | The answer is 1 to 3 MB on Mainnet. For the number of the newest ledger use `getHealth`: 2 credits in total |
 | [`getTransaction`](/api/rpc/getTransaction) | One transaction's outcome by hash | `hash` (64 hex) | 1 | Retained window only |
 | [`getTransactions`](/api/rpc/getTransactions) | Transactions in ledger order | `startLedger` or `pagination.cursor` | 2 | Default 50, max 200 |
-| [`getLedgers`](/api/rpc/getLedgers) | Ledgers with metadata | `startLedger` or `pagination.cursor` | 2 | Testnet: default 50, max 200. Mainnet: default 10, max 20; with `xdrFormat: "json"` default and max 5 |
+| [`getLedgers`](/api/rpc/getLedgers) | Ledgers with metadata | `startLedger` or `pagination.cursor` | 2, on Mainnet about 20 to 50 more for each ledger | Testnet: default 10, max 20. Mainnet: default and max 10. With `xdrFormat: "json"`: default and max 5 |
 | [`getEvents`](/api/rpc/getEvents) | Contract and system events, filtered | `startLedger` or `pagination.cursor` | 2 | Default 100, max 10,000. Filter limits below |
 | [`getLedgerEntries`](/api/rpc/getLedgerEntries) | Current ledger entries | `keys`: base64 LedgerKey XDR | 2 | 1 to 200 keys, each at most 16 KiB |
 | [`simulateTransaction`](/api/rpc/simulateTransaction) | Run a transaction without submitting it | `transaction`: envelope XDR | 5 | Envelope at most 350,000 characters |
 | [`sendTransaction`](/api/rpc/sendTransaction) | Submit a signed transaction | `transaction`: signed envelope XDR | 2 | Envelope at most 350,000 characters |
 
-Mainnet `getLedgers` pages are small because one Mainnet ledger with metadata is
-about 1 to 2.3 MB.
+`getLedgers` reads any ledger from ledger 2 to the latest. The other methods
+cover about the last 7 days ([history](/rpc/overview#history-and-retention)).
+
+`getLedgers` pages are small because ledgers are large: one Mainnet ledger with metadata
+is mostly 1 to 3 MB. A batch may ask for as many ledgers in all as one page: 20 on
+Testnet, 10 on Mainnet; a ledger as JSON counts as two. On Mainnet a default page of
+10 ledgers costs about 250 to 500 credits, so set
+`pagination.limit` to the number of ledgers you need.
 
 ## Parameters
 
@@ -39,6 +52,9 @@ about 1 to 2.3 MB.
 - `getLedgerEntries.keys` takes base64 LedgerKey XDR, not an address. Build
   keys with your SDK, as in [build a LedgerKey](#build-a-ledgerkey).
 - `xdrFormat` is `"base64"` (default) or `"json"`, on the methods that support it.
+- Lumeus also refuses with `400` what a node may let pass: an empty `xdrFormat` or
+  `authMode`, an `endLedger` that is not after `startLedger`, and a JSON field that
+  is sent twice.
 
 ## Build a LedgerKey
 
@@ -139,12 +155,15 @@ For a contract's storage entry, put the storage key's `ScVal` in `key` and pick
 
 `getEvents`, `getTransactions` and `getLedgers` page the same way:
 
-1. First page: send `startLedger`. It must be inside the retained window
-   (`getHealth` returns `oldestLedger`).
+1. First page: send `startLedger`. For `getEvents` and `getTransactions` it must
+   be inside the retained window (`getHealth` returns `oldestLedger`);
+   `getLedgers` starts from any ledger since ledger 2.
 2. Next pages: send `pagination.cursor` from the previous result, and no
    `startLedger`. For `getEvents`, repeat the same `filters`.
-3. `pagination.limit` sets the page size, within the limits above.
-
+3. `pagination.limit` sets the page size, within the limits above. 0 gives the default size.
+4. A page can be shorter than the limit, or empty, before the end:
+   `getTransactions` looks through at most 10,000 ledgers per call. Go on with the
+   cursor until its ledger reaches `latestLedger`.
 
 ```bash
 # Start 1,000 ledgers (about 1.5 hours) before the tip.
@@ -178,14 +197,14 @@ curl -sS --fail-with-body "$RPC_URL/" \
 A `startLedger` outside the retained window returns HTTP `200` with a node error
 (`-32600`). The wording differs by method, for example `getEvents` answers
 "startLedger must be within the ledger range: 5244415 - 5332491", so do not
-match on it. For older history, use the [Activity API](/activity/overview).
+match on it. For older history, use the [History API](/history/overview).
 
 ### `getEvents` filter limits
 
 | Rule | Limit |
 | --- | --- |
 | Filters per request | at most 5 |
-| `type` | `contract` or `system`, or left out |
+| `type` | `contract`, `system`, both as `contract,system`, or left out for both |
 | `contractIds` per filter | at most 5 |
 | Topic filters per filter | at most 5 |
 | Segments per topic filter | 1 to 4, plus an optional trailing `"**"` that matches any further segments |
@@ -197,17 +216,26 @@ match on it. For older history, use the [Activity API](/activity/overview).
 ## Credits
 
 Testnet calls are free: they cost 0 credits, and each call (each batch child)
-counts toward your daily Testnet cap of 10,000 requests. On Mainnet, a call
+counts toward your daily Testnet cap of 10,000 requests, and its size toward the
+[daily data cap](/guides/limits#testnet-is-free). On Mainnet, a call
 costs its method credits from the table above plus one credit per started
 64 KiB of response. For example:
 
 - A `getHealth` call (under 1 KiB) costs 1 + 1 = 2 credits.
-- A 200 KiB `getLedgers` page costs 2 + 4 = 6 credits.
+- A `getLatestLedger` call with an answer of 1.5 MB costs 1 + 23 = 24 credits.
 - A batch costs the sum of its children's method credits plus one credit per
   started 64 KiB of the whole batch response.
 
-Gateway errors (`4xx` and `5xx`) are not charged. A simulation that returns
-`result.error` did run and costs its 5 credits. The live table is
+Gateway errors (`4xx` and `5xx`) are not charged. Two answers with bad news are:
+a simulation that returns `result.error` did run and costs its 5 credits, and a
+`sendTransaction` with the status `ERROR` costs its 2, both plus the size. A send
+that the node answers with `TRY_AGAIN_LATER` costs nothing.
+
+On the Free plan, a Mainnet call first sets aside the most it can cost, and gives the
+rest back with the answer. When fewer credits are left, it answers `402` and names
+both numbers; a smaller `pagination.limit` or fewer keys need less.
+
+The live table is
 `rpc_method_credits` in `GET https://api.lumeus.dev/v1/plans`, and Mainnet
 credits come from your workspace's monthly balance; see [billing](/guides/billing).
 

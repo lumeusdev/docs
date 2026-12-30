@@ -6,13 +6,15 @@ description: Claimable balances, open DEX offers and token allowances of an addr
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
 These three routes show the parts of an account's state that are not plain
-balances: funds waiting to be claimed, offers that lock liabilities on the DEX,
-and contract allowances that let someone else spend a token. Use them to show
+balances: funds waiting to be claimed, open offers on the DEX (the exchange built
+into Stellar) that lock part of a balance, and allowances that let someone else
+spend a token. Use them to show
 "pending" funds in a wallet, to explain why a balance is not fully spendable,
 or to review token approvals.
 
-All three are paged like [holdings](/assets-api/holdings), cost 5 credits per
-started 100 records on Mainnet (Testnet requests are free), and are allowed for [publishable keys](/guides/browser-keys).
+All three are paged like [balances](/wallets/balances), cost 5 credits per
+started 100 records on Mainnet (Testnet requests are free), and are allowed for
+[publishable keys](/guides/browser-keys).
 
 <TestnetSetup />
 
@@ -21,19 +23,23 @@ real Testnet address that has them.
 
 ## Claimable balances
 
+A claimable balance is a payment set aside for someone to collect, for example
+because the receiver has no trustline for the token yet. It is not part of the
+receiver's balance until it is claimed.
+
 <CodeGroup>
 
 ```bash curl
 export CLAIMANT='GCMIOIR346PXAPZB7J3SI4UCP5SAGSKNABB73K5FJPGIMYLMIV2UEHPA'
 
-curl --fail-with-body "$ASSETS_URL/accounts/$CLAIMANT/claimable-balances" \
+curl --fail-with-body "$API_URL/v1/wallets/$CLAIMANT/claimable-balances" \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
 ```js JavaScript
 const CLAIMANT = 'GCMIOIR346PXAPZB7J3SI4UCP5SAGSKNABB73K5FJPGIMYLMIV2UEHPA';
 const res = await fetch(
-  `${process.env.ASSETS_URL}/accounts/${CLAIMANT}/claimable-balances`,
+  `${process.env.API_URL}/v1/wallets/${CLAIMANT}/claimable-balances`,
   { headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` } },
 );
 if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
@@ -47,7 +53,7 @@ import os, requests
 
 CLAIMANT = "GCMIOIR346PXAPZB7J3SI4UCP5SAGSKNABB73K5FJPGIMYLMIV2UEHPA"
 res = requests.get(
-    f"{os.environ['ASSETS_URL']}/accounts/{CLAIMANT}/claimable-balances",
+    f"{os.environ['API_URL']}/v1/wallets/{CLAIMANT}/claimable-balances",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     timeout=30,
 )
@@ -103,21 +109,27 @@ claimed often, so your answer may list different ones:
 - `claimable_now` is evaluated at `read_view.as_of_closed_at`. On the record it
   answers for the requested address (`role=claimant` only).
 - Records are sorted by `balance_id`.
+- `balance_id` is the hex form that Horizon uses too. The History API and Payment Tracking name the same
+  balance by its address, which starts with `B`. With the Stellar SDK for JavaScript:
+  `StrKey.encodeClaimableBalance(Buffer.from(balance_id.slice(6), 'hex'))` gives the address.
 
 ## Offers
+
+An open offer promises tokens for sale until it is filled or cancelled. What it
+promises cannot be spent.
 
 <CodeGroup>
 
 ```bash curl
 export TRADER='GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV'
 
-curl --fail-with-body "$ASSETS_URL/accounts/$TRADER/offers" \
+curl --fail-with-body "$API_URL/v1/wallets/$TRADER/offers" \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
 ```js JavaScript
 const TRADER = 'GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV';
-const res = await fetch(`${process.env.ASSETS_URL}/accounts/${TRADER}/offers`, {
+const res = await fetch(`${process.env.API_URL}/v1/wallets/${TRADER}/offers`, {
   headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
 });
 if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
@@ -131,7 +143,7 @@ import os, requests
 
 TRADER = "GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV"
 res = requests.get(
-    f"{os.environ['ASSETS_URL']}/accounts/{TRADER}/offers",
+    f"{os.environ['API_URL']}/v1/wallets/{TRADER}/offers",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     timeout=30,
 )
@@ -160,23 +172,26 @@ Open DEX offers where the address sells, sorted by `offer_id`. `price` is
 `price_n / price_d` units of `buying` per unit of `selling`, rounded to 7
 places; use `price_n` and `price_d` for exact math. `flags` is the offer flags
 bitmask (`1` is passive). The `amount` of each offer is the `selling_liabilities`
-shown on [holdings](/assets-api/holdings): 162,894 CETES here.
+shown on [balances](/wallets/balances): 162,894 CETES here.
 
 ## Allowances
+
+An allowance lets another address, often a contract, spend a token of the owner up
+to an amount and until a ledger.
 
 <CodeGroup>
 
 ```bash curl
 export SPENDER='CAPBMXIQTICKWFPWFDJWMAKBXBPJZUKLNONQH3MLPLLBKQ643CYN5PRW'
 
-curl --fail-with-body --get "$ASSETS_URL/accounts/$SPENDER/allowances" \
+curl --fail-with-body --get "$API_URL/v1/wallets/$SPENDER/allowances" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   --data-urlencode 'role=spender'
 ```
 
 ```js JavaScript
 const SPENDER = 'CAPBMXIQTICKWFPWFDJWMAKBXBPJZUKLNONQH3MLPLLBKQ643CYN5PRW';
-const url = new URL(`${process.env.ASSETS_URL}/accounts/${SPENDER}/allowances`);
+const url = new URL(`${process.env.API_URL}/v1/wallets/${SPENDER}/allowances`);
 url.searchParams.set('role', 'spender');
 const res = await fetch(url, {
   headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
@@ -192,7 +207,7 @@ import os, requests
 
 SPENDER = "CAPBMXIQTICKWFPWFDJWMAKBXBPJZUKLNONQH3MLPLLBKQ643CYN5PRW"
 res = requests.get(
-    f"{os.environ['ASSETS_URL']}/accounts/{SPENDER}/allowances",
+    f"{os.environ['API_URL']}/v1/wallets/{SPENDER}/allowances",
     params={"role": "spender"},
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     timeout=30,
@@ -226,6 +241,8 @@ One live record:
 - Allowances are temporary ledger entries. An absent or expired allowance is 0.
   Expired ones are listed (with `expired: true` and amount 0) only with
   `include=expired`.
+- A page can hold fewer records than `limit`, or none, when it passed over many
+  expired allowances. Follow `_links.next` until it is absent.
 - Allowances cannot be rebuilt from events, so they come only from state.
   `source` is `ledger_entry` for SAC (classic asset) allowances and
   `token_storage` for custom tokens. `verified: false` means the custom token's
@@ -252,12 +269,14 @@ value returns `400 invalid_request`. These routes do not take `as_of_ledger`.
 | --- | --- | --- |
 | `400` | `invalid_request` | Fix the address, `role`, `include` or cursor |
 | `401` | `unauthorized` | Check the key and the host's network |
+| `402` | `card_required`, `payment_required` | Mainnet only: verify a card on Free, or the monthly credits are used up |
 | `403` | `forbidden` | A publishable key was used from an Origin it does not allow |
+| `429` | `rate_limited`, `concurrency_limited` | Wait `Retry-After` |
 | `503` | `busy`, `query_timeout`, `index_not_ready` | Wait `Retry-After` |
 
 See [errors](/guides/errors).
 
 ## Next
 
-- [Holdings](/assets-api/holdings): spendable amounts after liabilities.
-- [Token registry](/assets-api/registry): name and flags of each asset.
+- [Balances](/wallets/balances): spendable amounts after liabilities.
+- [Token registry](/tokens/registry): name and flags of each token.

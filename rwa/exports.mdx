@@ -1,0 +1,375 @@
+---
+title: Exports and reports
+description: Order holders, changes or supply as a file, or a signed report for one ledger.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+An export is a CSV or JSON file with holders, changes or supply. A signed
+report is a holder list for one ledger as JSON, CSV and PDF, which anyone can
+[verify offline](/rwa/verify-report). Both are made in the background: ask for
+the price, start the job, download the files.
+
+On Mainnet this needs a paid plan. On Testnet every plan can order files, and
+they cost no credits.
+
+<RwaSetup />
+
+## 1. Ask for the price
+
+A quote is free. It names the most the job can cost and is valid for 15 minutes:
+
+{/* not-run: each quote starts one job */}
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/quotes" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "{\"kind\": \"audit_report\", \"asset\": \"$RWA_ASSET\", \"as_of_ledger\": $LEDGER}" \
+  -o quote.json
+jq '{estimated_rows, maximum_credits, expires_at}' quote.json
+```
+
+```js JavaScript
+import { readFile, writeFile } from 'node:fs/promises';
+
+const base = process.env.RWA_URL;
+const headers = {
+  Authorization: `Bearer ${process.env.LUMEUS_KEY}`,
+  'Content-Type': 'application/json',
+};
+const call = async (path, init = {}) => {
+  const res = await fetch(base + path, { ...init, headers: { ...headers, ...init.headers } });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res;
+};
+const quote = await (await call('/v1/rwa/quotes', {
+  method: 'POST',
+  body: JSON.stringify({ kind: 'audit_report', asset: process.env.RWA_ASSET, as_of_ledger: Number(process.env.LEDGER) }),
+})).json();
+console.log('at most', quote.maximum_credits, 'credits');
+```
+
+```python Python
+import hashlib, os, time, requests
+
+base = os.environ["RWA_URL"]
+api = requests.Session()
+api.headers["Authorization"] = f"Bearer {os.environ['LUMEUS_KEY']}"
+
+res = api.post(f"{base}/v1/rwa/quotes", timeout=30, json={
+    "kind": "audit_report", "asset": os.environ["RWA_ASSET"], "as_of_ledger": int(os.environ["LEDGER"]),
+})
+res.raise_for_status()
+quote = res.json()
+print("at most", quote["maximum_credits"], "credits")
+```
+
+</CodeGroup>
+
+```json
+{
+  "quote_id": "b66af02b-4775-4e77-9161-66451bc6b63f",
+  "digest": "fa0e55981930b10a8bcfd947913925b31f693d0b2834705052a3784ff2abef1c",
+  "estimated_rows": 326,
+  "maximum_credits": 520,
+  "as_of_ledger": 66140000,
+  "data_version": 2,
+  "storage": {"needed_bytes": 607620, "used_bytes": 0, "limit_bytes": 10737418240},
+  "expires_at": "2026-12-24T05:57:43Z"
+}
+```
+
+| `kind` | One row for each | Range |
+| --- | --- | --- |
+| `audit_report` | Holder. Signed, as JSON, CSV and PDF | `as_of_ledger` or `as_of_time` |
+| `holders` | Holder | `as_of_ledger` or `as_of_time` |
+| `position_changes` | Balance change | `from_ledger` to `to_ledger` |
+| `permission_changes` | Permission change | `from_ledger` to `to_ledger` |
+| `lifecycle` | Issuance, redemption or forced move | `from_ledger` to `to_ledger` |
+| `supply_history` | Day | `from_ledger` to `to_ledger` |
+
+- **Dates:** a range can also be given in times. `from_time` is the first ledger
+  closed at or after it, and `to_time` and `as_of_time` are the last one closed
+  at or before it. Send a ledger or a time for one point, not both. A time must
+  be before our newest ledger closed, else the answer is `409`.
+- **Without a date** the job is for the newest ledger, and a range goes from the
+  first recorded ledger to the newest.
+- **What you get:** the quote turns every time into a ledger and names it in
+  `request`. The job is for exactly these ledgers.
+
+An export also takes `format`: `csv` (the default) or `json`.
+
+`storage` says how much the files can need, and how much of the
+[space of your plan](#space-for-files) is used. A job that does not fit gets no
+price: the quote answers `409` `storage_full`.
+
+### Long ranges
+
+A range of an asset with millions of changes can be too long for one quote. The
+answer is then `400`, costs nothing, and its `error` names a part that can be counted:
+
+```text
+this range has too many rows to count at once; ask for a quote with to_ledger 64210377, and for the next file with from_ledger 64210378
+```
+
+Send the same request with this `to_ledger`, then go on from the next ledger until
+a quote covers the end of your range. A ledger takes the place of the time you sent
+for that end. The files then have every row once:
+
+- **Keep the end.** Choose the last ledger of the whole range before you begin.
+- **Keep the version.** Send the `data_version` of the first quote with every
+  further one, so that a correction in between does not change some of the files.
+- **Or go by month.** Use `"from_time": "2026-11-01T00:00:00Z"` with
+  `"to_time": "2026-11-30T23:59:59Z"`, and begin the next file at
+  `2026-12-01T00:00:00Z`. Both ends belong to the range, so do not use the same
+  time twice. For the first month, begin at `from_time` of the [coverage](/rwa/accuracy): an earlier time
+  answers `409`.
+
+Each file is a job of its own with its own price.
+
+## 2. Start the job
+
+Send `quote_id` and `digest` to `POST /v1/rwa/reports`, or to `POST /v1/rwa/exports` for the
+other kinds. The `Idempotency-Key` makes a retry safe: the same key and body
+return the same job and are charged once.
+
+{/* not-run: starts a paid job */}
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/reports" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: report-$(jq -r .quote_id quote.json)" \
+  --data "$(jq '{quote_id, digest}' quote.json)" \
+  -o job.json
+export JOB="$(jq -r .id job.json)"
+```
+
+```js JavaScript
+let job = await (await call('/v1/rwa/reports', {
+  method: 'POST',
+  headers: { 'Idempotency-Key': `report-${quote.quote_id}` },
+  body: JSON.stringify({ quote_id: quote.quote_id, digest: quote.digest }),
+})).json();
+```
+
+```python Python
+res = api.post(f"{base}/v1/rwa/reports", timeout=30,
+               headers={"Idempotency-Key": f"report-{quote['quote_id']}"},
+               json={"quote_id": quote["quote_id"], "digest": quote["digest"]})
+res.raise_for_status()
+job = res.json()
+```
+
+</CodeGroup>
+
+The answer is `202` with the job in state `queued`. The maximum is held: while
+the job waits, you cannot spend these credits elsewhere. When it is done, the
+real size is charged, never more than the maximum, and the rest is released. A
+job that fails or that you cancel before it is ready (`DELETE /v1/rwa/jobs/{id}`)
+costs nothing. You can always cancel a job that waits. Of running jobs you can
+cancel ten in 24 hours; after that the answer is `429`, and the job goes on.
+
+`GET /v1/rwa/jobs` lists every job of the workspace, newest first, whichever key
+started it. The dashboard shows the same list. It costs nothing.
+
+## 3. Wait and download
+
+Ask for the job every few seconds until `state` is `ready`, `failed` or
+`canceled`. This costs no credits.
+
+{/* not-run: needs the job of step 2 */}
+
+<CodeGroup>
+
+```bash curl
+while curl --fail-with-body -sS "$RWA_URL/v1/rwa/jobs/$JOB" \
+    -H "Authorization: Bearer $LUMEUS_KEY" -o job.json &&
+    jq -e '.state == "queued" or .state == "running"' job.json > /dev/null
+do sleep 3; done
+jq '{state, error, charged_credits}' job.json
+
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/jobs/$JOB/files/1" \
+  -H "Authorization: Bearer $LUMEUS_KEY" -o report.json
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/jobs/$JOB/files/2" \
+  -H "Authorization: Bearer $LUMEUS_KEY" -o report.csv
+sha256sum report.json report.csv   # equal .files[0].sha256 and .files[1].sha256 in job.json
+```
+
+```js JavaScript
+while (job.state === 'queued' || job.state === 'running') {
+  await new Promise(done => setTimeout(done, 3000));
+  job = await (await call(`/v1/rwa/jobs/${job.id}`)).json();
+}
+if (job.state !== 'ready') throw new Error(`job ${job.state}: ${job.error}`);
+
+const { createHash } = await import('node:crypto');
+for (const file of job.files) {
+  const data = Buffer.from(await (await call(`/v1/rwa/jobs/${job.id}/files/${file.number}`)).arrayBuffer());
+  if (createHash('sha256').update(data).digest('hex') !== file.sha256) throw new Error(`${file.name} is damaged`);
+  await writeFile(file.name, data);
+  console.log(file.name, file.bytes);
+}
+```
+
+```python Python
+while job["state"] in ("queued", "running"):
+    time.sleep(3)
+    res = api.get(f"{base}/v1/rwa/jobs/{job['id']}", timeout=30)
+    res.raise_for_status()
+    job = res.json()
+if job["state"] != "ready":
+    raise SystemExit(f"job {job['state']}: {job['error']}")
+
+for file in job["files"]:
+    res = api.get(f"{base}/v1/rwa/jobs/{job['id']}/files/{file['number']}", timeout=120)
+    res.raise_for_status()
+    if hashlib.sha256(res.content).hexdigest() != file["sha256"]:
+        raise SystemExit(f"{file['name']} is damaged")
+    with open(file["name"], "wb") as f:
+        f.write(res.content)
+    print(file["name"], file["bytes"])
+```
+
+</CodeGroup>
+
+The finished job (trimmed):
+
+```json
+{
+  "id": "d53865d7-5c0b-4928-b1c9-13c25704df8f",
+  "kind": "audit_report",
+  "state": "ready",
+  "held_credits": 0,
+  "charged_credits": 520,
+  "rows": 326,
+  "files": [
+    {
+      "number": 1, "name": "USTRY-audit-report-66140000-v2.json", "bytes": 84048,
+      "sha256": "96c97db8bf5d0bf815e273fc0310764481264cdce3041bd9882fd2bfaf4eb398", "downloads_left": 10
+    },
+    {
+      "number": 2, "name": "USTRY-audit-report-66140000-v2.csv", "bytes": 38167,
+      "sha256": "850d4e1432a5ad5c705b277d0ee489eda0569fa1bad1aac974158b6b4aa44f61", "downloads_left": 10
+    },
+    {
+      "number": 3, "name": "USTRY-audit-report-66140000-v2.pdf", "bytes": 112643,
+      "sha256": "a7ccfbda601ad0eec0b655c3c0381968bf228339f00bf668aa9270cb78f6966a", "downloads_left": 10
+    }
+  ],
+  "error": null,
+  "expires_at": "2027-01-23T05:42:44Z",
+  "corrects": null,
+  "corrected_by": null
+}
+```
+
+- **Downloads:** each file can be sent ten times its size in total.
+  `downloads_left` says how many whole downloads that still is. Save the files
+  on your side; do not link users to them. On Testnet each download also counts
+  toward the [daily Testnet cap](/guides/limits).
+- **Broken connections:** a download that broke uses up only what was sent, but
+  a small file can count as a whole. Get the rest with `Range: bytes=<received>-`
+  and the `ETag` of the first answer in `If-Range`. `HEAD` uses up nothing.
+- **Time:** files stay for 30 days, until `expires_at`. Then the state is
+  `expired`.
+- **CSV** has a header line, an empty cell for a missing value, and a `'` before
+  a cell that a spreadsheet would run as a formula.
+- **PDF** is a copy for reading, with up to 10,000 rows. The JSON file is the
+  signed one.
+
+## After the job
+
+- **We correct the data.** You get a new signed report without asking and free
+  of charge, when a [correction](/rwa/corrections#your-signed-reports) in these
+  30 days changes what yours says. `corrected_by` names the new job.
+- **We lose a file.** The job ends as `failed` with `error: files_lost`,
+  `charged_credits` is 0, and the credits come back.
+
+## Space for files
+
+The files of your finished jobs, and what your open jobs can still write, count
+for the space of your plan:
+
+| Plan | Mainnet | Testnet |
+| --- | ---: | ---: |
+| Free | No jobs | 32 MiB |
+| Starter | 1 GiB | 128 MiB |
+| Growth | 4 GiB | 512 MiB |
+| Business | 10 GiB | 1 GiB |
+| Enterprise | 20 GiB | 2 GiB |
+
+A signed report of 1,000 holders takes about 0.8 MiB, and one of 100,000 holders
+less than 65 MiB. On Testnet all Free workspaces also share one space: when it
+is full, the answer is `503`. Space comes back when the files expire, or at once when you
+delete those that you have saved:
+
+{/* not-run: deletes files */}
+
+```bash
+curl --fail-with-body -X DELETE "$RWA_URL/v1/rwa/jobs/$JOB/files" \
+  -H "Authorization: Bearer $LUMEUS_KEY"
+```
+
+- **For good.** The state becomes `expired`. The credits stay charged, and a
+  later correction makes no new report from this one.
+- **Downloads go on.** A file that is being sent is sent to its end, and counts
+  until then.
+- **Finished jobs only.** For a job that waits or runs the answer is `409`.
+  Cancel it with `DELETE /v1/rwa/jobs/{id}`.
+- **Free new reports** after a correction do not count for your space.
+
+## Prices and limits
+
+| | Credits on Mainnet |
+| --- | --- |
+| Export | 250, and 5 per started 100 rows |
+| Signed report | 500, and 5 per started 100 rows |
+| Quotes, job list and status, downloads | 0 |
+
+The report above has 326 rows: 500 + 4 × 5 = 520 credits.
+
+| Plan | Rows in one job |
+| --- | --- |
+| Free | 100,000 on Testnet, none on Mainnet |
+| Starter | 100,000 |
+| Growth | 1,000,000 |
+| Business | 5,000,000 |
+| Enterprise | By agreement |
+
+On Testnet the [space](#space-for-files) can allow fewer: a signed report of about
+40,000 holders fits a Free workspace.
+
+Five jobs of a workspace can wait or run at the same time. When many workspaces
+have jobs, they take turns.
+
+## Errors
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| `400` | `invalid_request` | Fix the field named in the message, ask for the part of a [long range](#long-ranges) that it names, or send one `Idempotency-Key` of 8 to 128 visible characters |
+| `402` | `plan_upgrade_required` | The plan has no Mainnet exports, or the job has more rows than the plan allows |
+| `402` | `payment_required`, `card_required` | The credits do not cover the maximum, or the workspace has no verified card |
+| `403` | `forbidden` | A file can be sent ten times its size, and less than you ask for is left. Or the key is [read-only](/guides/authentication#read-only-keys-and-expiry): it cannot order, cancel or delete |
+| `404` | `not_found` | No such job, or it has no files: it is not ready, or they expired |
+| `409` | `quote_expired`, `quote_mismatch` | Ask for a new quote. The digest must be the one of this quote |
+| `409` | `storage_full` | Your files take the [space of your plan](#space-for-files). Delete some, or wait until they expire |
+| `409` | `history_unavailable` | The ledger or time is outside our records. The message names the range |
+| `409` | `conflict` | The quote has a job already, the key belongs to another quote, the job you cancel is finished, or the job whose files you delete is not. The message says which |
+| `416` | `invalid_request` | The file has no byte in this `Range` |
+| `429` | `concurrency_limited` | Five jobs are open. Wait until one is done |
+| `429` | `rate_limited` | Too many requests, ten running jobs were canceled in 24 hours, or on Testnet the daily cap is reached |
+| `503` | `data_stale` | Our newest data is more than one hour old. Ask for a past ledger; the message names the newest |
+| `503` | `unavailable` | The file is being written again, the service is busy, or it has no room for new files. Wait `Retry-After` seconds. No download is used and no credits are held |
+
+[Errors](/guides/errors) lists the codes that every route can return.
+
+## Next
+
+- [Verify a report](/rwa/verify-report): check the signature without us.
+- [Holder list on a date](/rwa/holder-list): the same list through the API.

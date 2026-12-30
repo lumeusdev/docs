@@ -1,0 +1,154 @@
+---
+title: Your first stream
+description: Open a stream and see a real event in five minutes.
+---
+
+You open a stream with one `curl` command, watch real Testnet events arrive, and then
+do the same from JavaScript or Python. Testnet is Stellar's free test network.
+
+<Steps>
+<Step title="Get a Testnet key">
+
+Create a key for **Testnet** at [app.lumeus.dev](https://app.lumeus.dev). It starts with
+`lum_test_`.
+
+```bash
+export LUMEUS_API_KEY='paste-your-lum_test_-key'
+# A busy Testnet account: Friendbot, which hands out free Testnet XLM
+export ACCOUNT='GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR'
+```
+
+</Step>
+<Step title="Open a stream">
+
+`-N` tells `curl` to print each line at once instead of collecting them:
+
+{/* not-run: a stream does not end by itself */}
+```bash
+curl -N -sS "https://api-testnet.lumeus.dev/v1/stream?address=$ACCOUNT" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+```text Response (200, example values, event shortened)
+id: 0022741422335590399-2147483647
+event: ledger
+data: {"cursor":"0022741422335590399-2147483647","ledger":5294899,"closed_at":"2026-10-20T12:08:02Z"}
+
+id: 0022741422335614977-0000000000
+event: event
+data: {"cursor":"0022741422335614977-0000000000","event":{"id":"testnet:5294900:20","type":"transfer","amount":"10000.0000000", ...}}
+
+id: 0022741426630557695-2147483647
+event: ledger
+data: {"cursor":"0022741426630557695-2147483647","ledger":5294900,"closed_at":"2026-10-20T12:08:07Z"}
+```
+
+The first frame comes at once: it is the end of the newest ledger, so you have a cursor
+before anything can be missed. After that you get a `ledger` frame about every
+5 seconds, and an `event` frame for each event of the account. Stop with Ctrl+C.
+
+If `curl` ends at once, the answer is a JSON error. `401` means a wrong key or a Mainnet
+key on the Testnet host. The Free plan has one
+open stream per network: when you open a second one, the first ends.
+
+</Step>
+<Step title="Continue where you stopped">
+
+Copy the last `id:` that you saw and open the stream again with it:
+
+{/* not-run: a stream does not end by itself */}
+```bash
+export CURSOR='paste-the-last-id'
+
+curl -N -sS "https://api-testnet.lumeus.dev/v1/stream?address=$ACCOUNT" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H "Last-Event-ID: $CURSOR"
+```
+
+You get every event since then, in order, and after that the new ones as they happen.
+`&cursor=$CURSOR` in the URL does the same.
+
+</Step>
+<Step title="Read it in your program">
+
+Over WebSocket each message is one JSON object. Browsers and some libraries cannot
+send headers with a WebSocket. These two can: `ws` for Node.js and `websocket-client`
+for Python.
+
+<CodeGroup>
+
+```javascript first.mjs
+// npm install ws && node first.mjs
+import WebSocket from 'ws';
+
+const url = new URL('wss://api-testnet.lumeus.dev/v1/stream');
+url.searchParams.append('address', process.env.ACCOUNT); // append again for more
+
+const stream = new WebSocket(url, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
+});
+
+stream.on('message', (data) => {
+  const frame = JSON.parse(data);
+  if (frame.type === 'event') {
+    const { type, amount, asset, from, to } = frame.event;
+    console.log(type, amount, asset, from, '->', to);
+  } else if (frame.type === 'ledger') {
+    console.log('ledger', frame.ledger, 'complete');
+  } else if (frame.type === 'error') {
+    console.error(frame.code, frame.message); // the last frame
+  }
+});
+stream.on('error', (error) => console.error(error.message));
+stream.on('close', (code) => console.log('closed', code));
+```
+
+```python first.py
+# pip install websocket-client && python first.py
+import json
+import os
+from urllib.parse import urlencode
+
+import websocket
+
+url = "wss://api-testnet.lumeus.dev/v1/stream?" + urlencode({"address": os.environ["ACCOUNT"]})
+stream = websocket.create_connection(
+    url, header=[f"Authorization: Bearer {os.environ['LUMEUS_API_KEY']}"], timeout=60
+)
+
+while message := stream.recv():  # empty when the stream is closed
+    frame = json.loads(message)
+    if frame["type"] == "event":
+        event = frame["event"]
+        print(event["type"], event.get("amount"), event.get("asset"), event.get("from"), "->", event.get("to"))
+    elif frame["type"] == "ledger":
+        print("ledger", frame["ledger"], "complete")
+    elif frame["type"] == "error":
+        print(frame["code"], frame["message"])  # the last frame
+```
+
+</CodeGroup>
+
+```text Output (example values)
+ledger 5294899 complete
+transfer 10000.0000000 native GAIH3ULL...ZNSR -> GAIGKM2W...SUCL
+ledger 5294900 complete
+```
+
+Addresses are shortened here. A contract event such as `swap` has `topics` and `data`
+instead of `amount`, `from` and `to`; see the [event fields](/history/events#fields).
+
+</Step>
+</Steps>
+
+## Before you use it for real
+
+These programs stop when the connection ends, and every connection ends some day.
+[Reconnect without gaps](/streams/reconnect) has two programs to download that save
+their cursor and go on, for Node.js and Python.
+
+## Next
+
+- [Streams overview](/streams/overview): filters, long address lists, limits.
+- [Reconnect without gaps](/streams/reconnect): cursors, errors and common mistakes.
+- [Your first webhook](/webhooks/quickstart): the same events without an open connection.

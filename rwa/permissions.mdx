@@ -1,0 +1,190 @@
+---
+title: Permissions and rights
+description: Who may hold an asset, and what its issuer can do with it.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+Many real-world assets are only for approved holders, and many issuers can
+freeze or take back units. This page shows how to read both from the chain: the
+permission of one address, and the rights that someone has over the asset.
+
+<RwaSetup />
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body "$RWA_URL/v1/rwa/assets/$RWA_ASSET/permissions/$HOLDER" \
+  -H "Authorization: Bearer $LUMEUS_KEY"
+```
+
+```js JavaScript
+const { RWA_URL, RWA_ASSET, HOLDER, LUMEUS_KEY } = process.env;
+const res = await fetch(`${RWA_URL}/v1/rwa/assets/${RWA_ASSET}/permissions/${HOLDER}`, {
+  headers: { Authorization: `Bearer ${LUMEUS_KEY}` },
+});
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const { permission } = await res.json();
+console.log(permission.state, '- clawback', permission.clawback);
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['RWA_URL']}/v1/rwa/assets/{os.environ['RWA_ASSET']}/permissions/{os.environ['HOLDER']}",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+permission = res.json()["permission"]
+print(permission["state"], "- clawback", permission["clawback"])
+```
+
+</CodeGroup>
+
+Trimmed response:
+
+```json
+{
+  "permission": {
+    "state": "authorized",
+    "clawback": "possible",
+    "frozen_by_network": "no",
+    "reason": null,
+    "parts": [
+      {
+        "scope": {"kind": "trustline", "ref": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC"},
+        "state": "authorized", "clawback": "possible",
+        "since_ledger": null, "source": "chain"
+      }
+    ]
+  }
+}
+```
+
+| `state` | The address |
+| --- | --- |
+| `authorized` | May send and receive the asset |
+| `limited` | May keep what it has and its open orders, but not send or receive |
+| `not_authorized` | Is not approved |
+| `blocked` | Is on a block list, or the network itself has frozen its entry (`frozen_by_network` is `yes`) |
+| `not_required` | Needs no approval for this asset |
+| `no_trustline` | Has not opted in to hold this classic asset |
+| `unknown` | A rule cannot be read, or our records can lack a row of this address (`reason` is `rows_left_out`). Do not treat this as a yes or a no |
+
+- `parts` lists every rule behind the answer. The combined `state` is the
+  strictest one, and one unknown rule makes it `unknown`.
+- `clawback` says whether the issuer can take these units back.
+- `since_ledger` is `null` when the rule was set before our records begin.
+- To know whether one transfer works, ask a [transfer check](/rwa/transfer-checks).
+  It also looks at the balance, the limit and the other side.
+
+A permission on the chain is a technical state. It does not say why the issuer
+approved an address, and it is no legal advice.
+
+## Who was approved or frozen, and when
+
+```bash
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/permission-changes" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'limit=2'
+```
+
+```json
+{
+  "_embedded": {
+    "records": [
+      {
+        "id": "pubnet:66143432:rc:3:36:4:5ea38ae24f23f800:permission.USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC.GB56NGUHBAADKV3E7EHXPYLPGKPP3QKMSDTUIAPSRSVRZ5MO754PL6D4",
+        "subject": "GB56NGUHBAADKV3E7EHXPYLPGKPP3QKMSDTUIAPSRSVRZ5MO754PL6D4",
+        "before": {"state": "authorized", "clawback": "possible"},
+        "after": {"state": "no_trustline", "clawback": "not_possible"},
+        "source_account": "GB56NGUHBAADKV3E7EHXPYLPGKPP3QKMSDTUIAPSRSVRZ5MO754PL6D4",
+        "transaction_hash": "eaae80bc6179707b04d5ce50c482b070766cb9075c7f6bfc571877e675389bf8",
+        "operation_index": 5, "ledger": 66143432, "closed_at": "2026-12-23T06:49:29Z"
+      }
+    ]
+  }
+}
+```
+
+Here the account removed its trustline itself: `source_account` equals
+`subject`. Add `address=G...` for one address, and `from_ledger`, `to_ledger`
+and `order` for a range.
+
+## Issuer rights
+
+`GET /v1/rwa/assets/{asset}/controls` answers "who can do what to this asset?":
+
+```bash
+curl --fail-with-body "$RWA_URL/v1/rwa/assets/$RWA_ASSET/controls" \
+  -H "Authorization: Bearer $LUMEUS_KEY"
+```
+
+```json
+{
+  "controls": {
+    "powers": [
+      {"power": "clawback", "state": "held", "path": "issuer_account"},
+      {"power": "allow_wallet", "state": "unassigned", "path": "issuer_account", "reason": "issuer_flag_off"},
+      {"power": "pause", "state": "not_possible", "path": "contract"},
+      {"power": "clawback", "state": "unknown", "path": "contract", "reason": "linked_code_not_verified"}
+    ],
+    "complete": false
+  }
+}
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `held` | Someone can do this now. `holders` names the addresses, `role` the role that gives the right. `signers` and `threshold` say how many can sign and how much is needed, for an account or a multisig contract that we can read |
+| `unassigned` | It could be switched on or given to someone, but nobody can do it now |
+| `not_possible` | The rules of the network or the contract code rule it out |
+| `unknown` | We cannot read or have not verified the code that decides. `reason` says why |
+
+| `power` | What it allows |
+| --- | --- |
+| `mint` | Create new units |
+| `clawback`, `force_transfer` | Take back units, or move them without the holder |
+| `freeze_wallet`, `block_wallet`, `allow_wallet` | Stop or approve one address |
+| `pause`, `unpause` | Stop and restart all transfers |
+| `upgrade`, `change_admin`, `change_permission_source` | Replace the code, the admin or the list of approved holders |
+| `change_issuer_flags`, `change_signers` | Change the settings or the keys of the issuer account |
+| `execute_redemption`, `grant_role` | Complete a redemption, or give a role to an address |
+| `change_transfer_rules`, `change_limits`, `change_fees`, `lock_units` | Change the rules, limits or fees of transfers, or lock units |
+
+- **Two ways in:** a classic asset can be controlled by its issuer account and
+  by the admin of its contract. `path` tells them apart, so one power can be
+  there twice.
+- `complete: false` means that a contract with power over the asset cannot be
+  fully read. The list may then miss something.
+- `settings` has the facts behind the powers, such as issuer flags, signers with
+  their weights, and contract admins. `contracts` lists the contracts involved.
+- `exists: "no"` means that nobody has deployed the contract of a classic asset, so
+  nobody has a power through it. Anybody can deploy it later; its admin is then the
+  issuer. An expired or archived contract is `"yes"`: it can be restored.
+- `GET /v1/rwa/assets/{asset}/controls/history` lists every change of these settings
+  and roles, with `before` and `after`. The list is empty when nothing changed
+  since our records begin.
+
+## Credits and errors
+
+On Mainnet, one permission costs 10 credits, `/controls` costs 10 (at most 25
+for a very long answer), and each history 25 per started 100 records.
+`/permissions/{address}` and `/controls` take `as_of_ledger` or `as_of_time` for
+a past date, the histories a range of ledgers.
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| `400` | `invalid_request` | Fix the address or parameter named in the message |
+| `404` | `asset_not_covered` | The asset is registered, but its rights are not recorded, or no longer |
+| `409` | `history_unavailable` | The date is outside our records |
+| `503` | `data_stale` | Our newest data is more than one hour old. Ask for a past ledger; the message names the newest |
+
+[Errors](/guides/errors) lists the codes that every route can return.
+
+## Next
+
+- [Transfer checks](/rwa/transfer-checks): will this payment go through?
+- [Watch an asset](/webhooks/rwa-events): a webhook for each approval, freeze or change of rights.

@@ -1,0 +1,315 @@
+---
+title: Reconnect without gaps
+description: Continue a stream from its last cursor and miss nothing.
+---
+
+Every connection ends some day: your server restarts, a network drops, Lumeus
+updates its service. That costs you no events when your program does two things. It
+saves the cursor of each frame after it has handled the frame, and it opens the next
+stream with that cursor.
+
+## How a cursor works
+
+- Every frame has a `cursor`. Continue with it and you get every matching event after that
+  frame, in order.
+- A `ledger` frame has one too. Save it as well: on a quiet address it is the only thing
+  that keeps your cursor young.
+- A cursor belongs to a network, not to a stream or a filter. You can continue with
+  another filter.
+- It is the same value as `paging_token` in the [History API](/history/events), so you can
+  go from History to a stream and back.
+- Cursors work for **7 days**. An older one answers `410 cursor_expired`.
+
+| How you connect | How you send the cursor |
+| --- | --- |
+| SSE | The header `Last-Event-ID`, or `cursor` in the URL. If you send both, the header wins, because an `EventSource` client connects again with its first URL and sets the header itself |
+| WebSocket with a filter in the URL | `cursor` in the URL |
+| WebSocket with a first message | `cursor` in the message |
+
+Without a cursor a stream starts now, and what happened in between is not sent.
+
+## A client that keeps going
+
+These two example programs save their cursor in a file, wait longer after each failed try,
+and stop when another try cannot help. They use SSE and need no packages: Node.js 22.18 or newer, or
+Python 3.9 or newer. Download one and give it the filter as you would write it in the URL. It needs
+`LUMEUS_API_KEY` and `ACCOUNT` from [Your first stream](/streams/quickstart):
+
+{/* not-run: a stream does not end by itself */}
+<CodeGroup>
+
+```bash Node.js
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/stream-events.mts
+node stream-events.mts "address=$ACCOUNT&event_type=transfer"
+```
+
+```bash Python
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/stream_events.py
+python3 stream_events.py "address=$ACCOUNT&event_type=transfer"
+```
+
+</CodeGroup>
+
+Stop it with Ctrl+C, wait a minute and start it again: it first prints what you missed. Both
+read Testnet; set `LUMEUS_STREAM_URL` to `https://api.lumeus.dev/v1/stream` for Mainnet.
+
+This is the part that connects again, from [`stream-events.mts`](https://raw.githubusercontent.com/lumeusdev/docs/main/examples/stream-events.mts) and
+[`stream_events.py`](https://raw.githubusercontent.com/lumeusdev/docs/main/examples/stream_events.py):
+
+<CodeGroup>
+
+```typescript stream-events.mts
+export async function* follow(url: string, apiKey: string, query: string, cursor = ''): AsyncGenerator<Frame> {
+  for (let wait = 1; ; wait = Math.min(wait * 2, 30)) {
+    let atLeast = 0; // seconds that the server asks for
+    const connection = new AbortController();
+    const silence = setTimeout(() => connection.abort(), 45_000); // Lumeus sends something every 15 s
+    try {
+      const target = new URL(`${url}?${query}`);
+      if (cursor) target.searchParams.set('cursor', cursor);
+      const response = await fetch(target, { headers: { Authorization: `Bearer ${apiKey}` }, signal: connection.signal });
+      if (!response.ok || !response.body) {
+        if (response.status < 500 && response.status !== 429) throw new Refused(await response.text());
+        atLeast = Number(response.headers.get('Retry-After')) || 0;
+      } else {
+        let text = '';
+        for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+          silence.refresh();
+          text += chunk;
+          for (let end = text.indexOf('\n\n'); end >= 0; end = text.indexOf('\n\n')) { // only whole frames
+            const data = text.slice(0, end).split('\n').find((line) => line.startsWith('data: '));
+            text = text.slice(end + 2);
+            const frame = data && JSON.parse(data.slice(6));
+            if (frame?.code === 'stream_replaced') throw new Refused(frame.message); // a newer client has our place
+            if (!frame || frame.code) continue; // a sign of life, or a goodbye: connect again
+            yield frame;
+            cursor = frame.cursor;
+            wait = 1;
+          }
+        }
+      }
+    } catch (error) {
+      if (error instanceof Refused) throw error; // also a wrong key or filter, no credits, a cursor over 7 days old
+    } finally {
+      clearTimeout(silence);
+      connection.abort();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000 * Math.max(atLeast, wait * (0.5 + Math.random() / 2))));
+  }
+}
+```
+
+```python stream_events.py
+def follow(url, api_key, query, cursor=""):
+    """Yields frames: {"cursor", "event"}, or {"cursor", "ledger", ...} at the end of a ledger."""
+    wait = 1
+    while True:
+        at_least = 0  # seconds that the server asks for
+        target = f"{url}?{query}" + (f"&cursor={cursor}" if cursor else "")
+        request = urllib.request.Request(target, headers={"Authorization": f"Bearer {api_key}", "User-Agent": "lumeus-example"})
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:  # Lumeus sends something every 15 s
+                data = None
+                for line in response:
+                    if line.startswith(b"data: "):
+                        data = line[6:]
+                    elif line == b"\n" and data:  # only whole frames
+                        frame, data = json.loads(data), None
+                        if frame.get("code") == "stream_replaced":
+                            raise Refused(frame["message"])
+                        if "code" not in frame:  # a goodbye: connect again
+                            yield frame
+                            cursor, wait = frame["cursor"], 1
+        except urllib.error.HTTPError as error:
+            if error.code < 500 and error.code != 429:
+                raise Refused(error.read().decode()) from None
+            at_least = int(error.headers.get("Retry-After") or 0)
+        except (OSError, http.client.HTTPException):
+            pass  # the connection is gone or silent
+        time.sleep(max(at_least, wait * random.uniform(0.5, 1)))
+        wait = min(wait * 2, 30)
+```
+
+</CodeGroup>
+
+The cursor moves only when your code asks for the next frame, so after it has handled the last one. When
+the server refuses for good (`Refused`), the program ends and you see the reason.
+
+In production, keep the cursor in your database and write it **in the same transaction**
+as the event. Make the event `id` unique there. Then a crash at any point neither loses
+an event nor counts one twice:
+
+```sql
+CREATE TABLE lumeus_events (
+  network  text NOT NULL,
+  event_id text NOT NULL,
+  body     jsonb NOT NULL,
+  PRIMARY KEY (network, event_id)
+);
+CREATE TABLE stream_state (
+  name   text PRIMARY KEY,
+  cursor text NOT NULL
+);
+```
+
+For each frame, with its cursor as `$3`. A `ledger` frame has no event, so leave out the first `INSERT`:
+
+```sql
+BEGIN;
+INSERT INTO lumeus_events (network, event_id, body)
+VALUES ('testnet', $1, $2)
+ON CONFLICT DO NOTHING;
+INSERT INTO stream_state (name, cursor)
+VALUES ('wallets', $3)
+ON CONFLICT (name) DO UPDATE SET cursor = excluded.cursor;
+COMMIT;
+```
+
+When your program starts, read the cursor from `stream_state` and connect with it.
+
+`lumeus_events` can be the table of your [webhook receiver](/webhooks/receive#deduplicate): the IDs
+are the same. There the network is stored as `testnet` or `mainnet`, while events say
+`testnet` or `pubnet`.
+
+### If your program is slow
+
+Lumeus does not drop events for a slow client. You fall behind and then get older
+ledgers until you have caught up. Only when your program takes no data for
+30 seconds does the connection end, and the cursor brings you back. Your program sees the end
+after it has read what was already on the way. A WebSocket also ends
+when it answers no ping for a minute.
+
+### When no ledger comes
+
+Stellar closes a ledger about every 5 seconds. When no newer one has reached us for a minute,
+the stream tells you, and again about once a minute until the next ledger:
+
+```json delay (example values)
+{
+  "type": "delay",
+  "cursor": "0022741426630557695-2147483647",
+  "last_ledger": 5294900,
+  "last_closed_at": "2026-10-20T12:08:07Z",
+  "seconds": 75
+}
+```
+
+You have everything up to `last_ledger`. Do not connect again: the stream stays open, and
+after the pause you get every ledger in order. Over SSE it comes as `event: delay`. It costs
+nothing. `GET /v1/status` shows whether our products are behind the network: see
+[Status](/guides/readiness).
+
+## When the cursor is too old
+
+After more than 7 days without a connection, fill the hole with the History API. Open the
+new stream first, so that no new hole can open:
+
+1. Open a stream **without** a cursor. Its first frame is a `ledger` frame. Call its number
+   L, and store all events that follow.
+2. Read the History API with the old cursor and `order=asc`. Follow `_links.next` until
+   `range_complete` is `true`.
+3. If `scanned_through_ledger` of the last page is lower than L, the History API has not yet
+   reached the start of your stream. Wait a few seconds and read on with
+   `since_ledger` set to `scanned_through_ledger + 1`.
+4. Store everything under the event `id`. What came both ways is then stored once.
+
+{/* not-run: needs your old cursor */}
+```bash
+export OLD_CURSOR='paste-your-old-cursor'
+
+curl --fail-with-body -sS -G "https://api-testnet.lumeus.dev/v1/history/accounts/$ACCOUNT" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "cursor=$OLD_CURSOR" \
+  --data-urlencode order=asc \
+  --data-urlencode limit=200
+```
+
+One request reads one account. For a list of addresses, repeat it for each. A stream with
+`asset` reads `/v1/history/tokens/{token}`, and one with `contract` reads
+`/v1/history/contracts/{contract}`. On Mainnet, how far back you can read depends on
+[your plan](/guides/limits#plan-limits).
+
+## Errors and close codes
+
+A request that cannot become a stream gets a normal HTTP answer with a JSON
+[error](/guides/errors):
+
+```json Response (410)
+{
+  "error": "the cursor is older than what a stream keeps; read the events since then from the History API (/v1/history) with the same cursor and order=asc, then connect with the last cursor you got",
+  "code": "cursor_expired",
+  "request_id": "req_8e94e8c6add729cafe7f44b4"
+}
+```
+
+When a running stream has to end, the last frame says why. It has the last cursor, and
+then the connection closes:
+
+```json error (example values)
+{
+  "type": "error",
+  "cursor": "0022741426630557695-2147483647",
+  "code": "unavailable",
+  "message": "the service restarts; connect again with the last cursor"
+}
+```
+
+Over SSE it comes as `event: error`. A WebSocket also closes with a code: 4000 plus the
+HTTP status, and `1012` for a restart. With a filter in the first message, mistakes in the
+filter come this way too, because the stream is already open. Such a frame has no cursor.
+
+| Status | Close code | `code` | What to do |
+| --- | --- | --- | --- |
+| `400` | `4400` | `invalid_request` | Correct the filter or the cursor. Also: more than 1,000 addresses, a cursor ahead of the network, for example one from before a Testnet reset, or a second message on a WebSocket |
+| `401` | `4401` | `unauthorized` | Check the key. A revoked key ends its streams within a minute |
+| `402` | `4402` | `card_required`, `payment_required`, `plan_upgrade_required` | Check a card, wait for new credits, or [change the plan](/guides/billing). `plan_upgrade_required` also means: no filter, or more addresses than your plan watches |
+| `403` | | `forbidden` | Use a secret `lum_` key, not a publishable one |
+| | `4408` | `invalid_request` | The first message did not come within 10 seconds. Send it as soon as the connection is open |
+| `410` | `4410` | `cursor_expired` | [Fill the hole from History](#when-the-cursor-is-too-old) |
+| | `4409` | `stream_replaced` | A newer stream took this place, because your plan's streams are all open. Do not connect again with this one: it would end the newer stream. Close one, or [change the plan](/guides/billing) |
+| `429` | `4429` | `rate_limited` | Too many new streams in a minute, streams that keep replacing each other, or a daily Testnet cap. Wait as long as `Retry-After` says. An `error` frame has no such header: connect again after a minute, and the answer to that says how long to wait |
+| `503` | `4503`, `1012` | `unavailable` | Connect again with the last cursor |
+| | none or `1006` | | The connection broke. Connect again with the last cursor |
+
+A lost connection does not block the next one. When your plan's streams are all open, the new stream
+opens and an older one ends with `stream_replaced`: the one with the same filter, or else the oldest.
+
+### Close an EventSource that was replaced
+
+An `EventSource` connects again by itself, also after `stream_replaced`, and would then end the
+newer stream. Lumeus tells it to wait a minute first. Close it instead, with one line:
+
+```javascript
+source.addEventListener('error', (e) => { if (e.data && JSON.parse(e.data).code === 'stream_replaced') source.close(); });
+```
+
+When the streams of a workspace replace each other more than 10 times a minute, new ones
+get `429` with `Retry-After: 60`. If your plan allows more than 10 streams at the same
+time, that number counts instead of 10.
+
+## Common mistakes
+
+- **Saving the cursor before the event is handled.** If your program stops in between,
+  that event never comes again. Handle first, then save, or do both in one transaction.
+- **No check of the event `id`.** After a crash between the two you get the last event
+  again. Store events under a unique `id`.
+- **Two programs that push each other out.** With more programs than open streams in your plan, each
+  new connection ends another one. Stop on `stream_replaced` instead of connecting again.
+- **One stream for each address.** You soon reach the limit of open streams. Put up to
+  1,000 addresses, depending on your plan, into [one stream](/streams/overview#send-a-long-list-of-addresses).
+- **Trying again at once, forever.** Wait 1 second, then 2, 4 and so on, up to 30, and add
+  a little chance so that your servers do not all come back at the same moment. Do not
+  repeat a `400`, `401`, `402`, `403` or `410`, nor a stream that ended with
+  `stream_replaced`.
+- **Saving only the cursors of events.** On a quiet address the cursor grows old and
+  expires, although your program was connected all the time. Save those of `ledger` frames
+  too.
+- **Waiting for a dead connection.** A lost network does not always tell your program.
+  Something comes at least every 15 seconds, so connect again after 45 seconds of
+  silence, as the programs above do.
+
+## Next
+
+- [Streams overview](/streams/overview): filters, frames and limits.
+- [Pagination](/history/pagination): how to walk through History.
+- [Webhooks](/webhooks/overview): when your program should not hold a connection.

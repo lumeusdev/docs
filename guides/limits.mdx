@@ -3,7 +3,8 @@ title: Usage and limits
 description: Plan limits, page sizes, credits per route and how to check usage.
 ---
 
-Testnet is free: Testnet requests cost no credits, up to a daily request cap.
+Testnet is free: Testnet requests cost no credits, up to a daily cap on requests
+and data.
 Mainnet requests and Mainnet webhook deliveries draw from one monthly credit
 balance per organization. This page lists what each plan allows, what each request
 costs and how to check your usage. More API keys do not add credits or rate.
@@ -13,36 +14,43 @@ costs and how to check your usage. More API keys do not add credits or rate.
 The live values are in `GET https://api.lumeus.dev/v1/plans` (no key needed).
 Prices are in [plans and billing](/guides/billing).
 
-| Plan | Mainnet credits per month | History reach | Parallel Activity queries | Topic search and `/activity` feed | Testnet requests per day | Activity and Assets requests per minute | RPC requests per minute |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Free | 100,000 (after a card check) | Last 30 days (Mainnet) | 1 | Testnet only | 10,000 | 60 | 30 |
-| Starter | 1,000,000 | Last year (Mainnet) | 2 | Yes | 10,000 | 600 | 300 |
-| Growth | 18,000,000 | Full history | 6 | Yes | 50,000 | 2,000 | 600 |
-| Business | 50,000,000 | Full history | 12 | Yes | 100,000 | 5,000 | 1,200 |
-| Enterprise | Unlimited | Full history | 32 | Yes | Unlimited | 30,000 | 10,000 |
+| Plan | Mainnet credits per month | History reach | Parallel History queries | Topic search | Testnet requests per day | Testnet data per day | Data requests per minute | RPC requests per minute |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Free | 100,000 (after a card check) | Last 30 days (Mainnet) | 1 | Testnet only | 10,000 | 1 GB | 60 | 30 |
+| Starter | 1,000,000 | Last year (Mainnet) | 2 | Yes | 10,000 | 2 GB | 600 | 300 |
+| Growth | 18,000,000 | Full history | 6 | Yes | 50,000 | 15 GB | 2,000 | 600 |
+| Business | 50,000,000 | Full history | 12 | Yes | 100,000 | 30 GB | 5,000 | 1,200 |
+| Enterprise | Unlimited | Full history | 32 | Yes | Unlimited | Unlimited | 30,000 | 10,000 |
 
-Page sizes and webhook limits per plan are below, in [Activity API](#activity-api)
-and [Webhooks](#webhooks).
+Data requests are those of every product except RPC and Webhooks, together. The
+other limits per plan are below: [History API](#history-api),
+[RWA API](#rwa-api), [Webhooks](#webhooks), [Streams](#streams) and
+[Payment Tracking](#payment-tracking).
 
-- **History reach.** On Mainnet, Activity reads go back as far as the plan
+- **History reach.** On Mainnet, History reads go back as far as the plan
   allows (`history_reach_days` in `/v1/plans`; `0` means the full history from
   ledger 3). A walk without `since_ledger` or a cursor stops at the plan's
-  oldest ledger. A `since_ledger`, cursor or snapshot older than that, or a
-  transaction older than that, returns `402 history_out_of_plan`; the message
-  names the first ledger you can read. Testnet has no history reach on any
-  plan.
+  oldest ledger. A `since_ledger`, cursor or transaction older than that returns `402 history_out_of_plan`; for a
+  range or cursor the message names the first ledger you can read. This ledger moves on with every new one, so start
+  a little later than it. The pages of one list keep the start of the first page for a
+  day, when you follow `next`. Testnet has no history reach on any
+  plan. The RWA API has [its own rule](#rwa-api): only Free is limited.
 - **Parallel queries.** On each network (Testnet too) a workspace runs at
-  most `max_concurrent_queries` Activity reads at the same time, across all
+  most `max_concurrent_queries` History reads at the same time, across all
   its keys. One more returns `429 concurrency_limited` with `Retry-After: 1` and
-  costs nothing; retry when a read finishes.
-- **Advanced queries.** On Mainnet, contract-event topic search and the
-  `/activity` network feed are included from Starter (`advanced_queries` in
-  `/v1/plans`). On Free they return `402 plan_upgrade_required`. On Testnet
-  every plan can use them.
+  costs nothing; retry when a read finishes. The Token and Wallet API
+  together, and the RWA API, each have their own, larger limit: four times `max_concurrent_queries` in flight (4 on
+  Free, 128 on Enterprise), with the same answer.
+- **Advanced queries.** On Mainnet, contract-event topic search is
+  included from Starter (`advanced_queries` in
+  `/v1/plans`). On Free it returns `402 plan_upgrade_required`. On Testnet
+  every plan can use it.
 - **Card check.** On Free, Mainnet requests return `402 card_required` until
   the workspace verifies a card on the
   [Billing page](https://app.lumeus.dev/billing) (`mainnet_card_required` in
   `/v1/plans`; see [card check](/guides/billing#card-check-for-mainnet-on-free)).
+  Contract-event topic search returns `402 plan_upgrade_required` there, with or
+  without a card.
   The card is never charged. Paid plans and Testnet need no check.
 
 When a workspace has used its monthly credits, Mainnet requests return `402`
@@ -53,21 +61,37 @@ per-minute rate returns `429` with `Retry-After`; see
 
 ## Testnet is free
 
-Testnet requests to the Activity API, the Assets API and RPC, and Testnet
-webhook deliveries, cost 0 credits and are never billed. Each workspace can
-make up to 10,000 Testnet requests per UTC day (50,000 on Growth, 100,000 on
-Business, unlimited on Enterprise). The
-count resets at 00:00 UTC.
+Testnet requests to every product and Testnet webhook deliveries cost 0 credits and are never billed. Each workspace has
+two daily caps on Testnet, and both reset at 00:00 UTC:
 
-- Every request counts, including requests that later fail. Each call in an
-  RPC batch counts as one request.
-- Over the cap, Activity and Assets return `429` with `code: rate_limited`, and
+| | Free | Starter | Growth | Business | Enterprise |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Requests per UTC day | 10,000 | 10,000 | 50,000 | 100,000 | Unlimited |
+| Data per UTC day | 1 GB | 2 GB | 15 GB | 30 GB | Unlimited |
+
+- Each request that we accept counts as one, and each call in an RPC batch counts as
+  one request.
+- A request that fails after we accepted it can count too, on every product: for
+  example a `404`, a timeout (`503`), or a `400` in Payment Tracking. A request
+  that we refuse for its key or for the rate limit of your plan does not count.
+- Data is the size of the answers we send you, measured before compression. A
+  page of 10 History records is about 6 KB and a page of 1,000 records 0.6 to
+  0.8 MB, so 1 GB is about 1,200 pages of 1,000. When you copy long histories, the
+  data cap can fill before the request cap. The largest answers are RPC
+  `getLedgers` pages: on Testnet, 10 ledgers can take several megabytes. A request
+  is refused once the answers before it have used up the day's data.
+- A stream counts as one request for every 5 minutes that it is open, and the
+  messages it sends count as data.
+- Over a cap, every product except RPC answers `429` with `code: rate_limited`, and
   `Retry-After` is the number of seconds until 00:00 UTC. A refused request
   costs nothing and is not counted.
 
   ```json
   {"error":"daily Testnet request cap of 10000 reached; resets at 00:00 UTC","code":"rate_limited","request_id":"req_…"}
   ```
+
+  When the data cap is the reason, the message is `daily Testnet data cap of 1000 MB
+  reached; resets at 00:00 UTC`.
 
 - RPC returns HTTP `429`, and every call in the request gets a JSON-RPC error
   with the same message, `"data":"rate_limited"` and `request_id`. A batch that
@@ -77,14 +101,14 @@ count resets at 00:00 UTC.
 - The Free Testnet webhook endpoint keeps its own cap of 1,000 deliveries a UTC
   day.
 
-The `testnet` block of [`/v1/usage`](#check-usage) shows today's count, and
-`testnet_daily_requests` in `/v1/plans` gives each plan's cap (`null` means
-unlimited).
+The `testnet` block of [`/v1/usage`](#check-usage) shows what you used today, and
+`testnet_daily_requests` and `testnet_daily_bytes` in `/v1/plans` give each
+plan's caps (`null` means unlimited).
 
 <Note>
 Plan rates are ceilings, not guarantees. In load tests one
-workspace sustained about 10 requests per second on the Activity API, about 9
-on the Assets API and a few per second on RPC, whatever the plan. Faster
+workspace sustained about 10 requests per second on the History API, about 9
+on the Token and Wallet API and a few per second on RPC, whatever the plan. Faster
 traffic queues, or returns `429` or `503` with `Retry-After`. Contact
 hello@lumeus.dev if you need more.
 </Note>
@@ -99,59 +123,115 @@ started 64 KiB of response:
 credits = max(weight x ceil(rows / 100), ceil(response_bytes / 64 KiB))
 ```
 
-**Worked example.** An asset activity page (weight 25) with `limit=200` and 200
+**Worked example.** A token history page (weight 25) with `limit=200` and 200
 records costs `max(25 x 2, 1)` = 50 credits. The same page with 30 records costs
-25. An account activity page (weight 10) with 1,000 records costs at least 100,
+25. An account history page (weight 10) with 1,000 records costs at least 100,
 and more if the response is over 6,400 KiB.
 
-**Old history.** A Mainnet Activity page whose oldest returned ledger (or, for
-an empty page, the oldest ledger it scanned) is more than 90 days behind the
-tip costs 3 times the formula, and at least 30 credits. An empty
-account-activity page is exempt. The same account page of 1,000 records from
-last year costs at least 300. A transaction lookup older than 90 days costs 50.
+**Filtered pages.** A filtered page costs at most as much as a full page. With `type`,
+`counterparty` or `token` on a list of events, and with `type` on the changes of an account,
+you pay for the records that we looked at to build the page, also those that did not match,
+up to the largest page of your plan.
+
+**Old history.** A Mainnet History page whose oldest record is more than 90 days
+behind the newest ledger costs 3 times as much for its records, and at least 30 credits.
+The price for the size of the response stays the same, and the higher of the two counts:
+
+```text
+credits = max(3 x weight x ceil(rows / 100), 30, ceil(response_bytes / 64 KiB))
+```
+
+So the same account page of 1,000 records from last year costs 300. For a filtered page
+the oldest record that we looked at counts, also when nothing matched. A transaction
+older than 90 days costs 50, and so do its events.
+
+A page for which there was no record to look at costs the smallest amount of its route.
+On the token, contract and topic routes that is 3 times as much when you gave `since`,
+`until` or a cursor and we searched more than 90 days back.
 The live values are `old_history_days`, `old_history_multiplier` and
 `old_history_min_credits` in `/v1/plans`.
 
-### Activity API
+**What an answer cost.** The response header `X-Lumeus-Credits` says what the answer was
+charged. History, Token, Wallet, RWA, Payment Tracking and RPC send it: 0 on Testnet and for almost every error.
+Streams sends it, always 0, when a request does not become a stream. A `404` for an
+unknown transaction costs credits, because we search all of the history. When the header
+is missing, the charge is not known: count the most that the request can cost.
 
-Page size: default 10. On paid plans up to 1,000 on `/accounts/{id}/activity`
-and both topic routes, and up to 200 elsewhere; on Free up to 200 and 100
+### History API
+
+Page size: default 10. On paid plans up to 1,000 on `/v1/history/accounts/{address}`
+and its `/changes`, and up to 200 elsewhere; on Free up to 200 and 100
 (`account_max_page_size` and `max_page_size` in `/v1/plans`). A larger `limit`
 is lowered to the maximum; the page reports the effective `limit`.
 
 | Route | Weight | Max `limit` (Free) |
 | --- | ---: | ---: |
-| `/accounts/{id}/activity` | 10 | 1,000 (200) |
-| `/accounts/{id}/contract-events` (topic search, Starter and up on Mainnet) | 25 | 1,000 (200) |
-| `/contracts/{id}/activity` with `topic1`, `topic2` or `topic3` (Starter and up on Mainnet) | 25 | 1,000 (200) |
-| `/transactions/{hash}/activity` | 10 | 200 (100) |
-| `/transactions/{hash}` (header) | 10 | n/a |
-| `/assets/{asset}/activity` | 25 | 200 (100) |
-| `/contracts/{id}/activity` without a topic | 25 | 200 (100) |
-| `/activity` (network feed, Starter and up on Mainnet) | 50 | 200 (100) |
+| `/v1/history/accounts/{address}` | 10 | 1,000 (200) |
+| `/v1/history/accounts/{address}/changes` | 10 | 1,000 (200) |
+| `/v1/history/accounts/{address}/contract-events` (topic search, Starter and up on Mainnet) | 25 | 200 (100) |
+| `/v1/history/contracts/{contract}` with `topic1`, `topic2` or `topic3` (Starter and up on Mainnet) | 25 | 200 (100) |
+| `/v1/history/transactions/{hash}/events` | 10 | 200 (100) |
+| `/v1/history/transactions/{hash}` (header) | 10 | n/a |
+| `/v1/history/tokens/{token}` | 25 | 200 (100) |
+| `/v1/history/contracts/{contract}` without a topic | 25 | 200 (100) |
 
-### Assets API
+### Token and Wallet API
 
 Page size: default 50, up to 200. Follow `_links.next.href`; cursors are opaque.
 
 | Route | Weight |
 | --- | ---: |
-| `/accounts/{address}/holdings` | 5 |
-| `/accounts/{address}/claimable-balances`, `/offers`, `/allowances` | 5 |
-| `/assets`, `/assets/{asset}` | 5 |
-| `/assets/{asset}/holders/{address}` (one holder and its rank) | 10 |
-| `/assets/{asset}/holders` | 25 |
-| Holdings or holders with `as_of_ledger` | 25 |
-| `POST /snapshots` | 250 per job |
-| Each unverified token simulated in a holdings response | +1 |
+| `/v1/wallets`, `/v1/wallets/{address}`, `/v1/wallets/resolve` | 5 |
+| `/v1/wallets/{address}/balances` | 5 |
+| `/v1/wallets/{address}/claimable-balances`, `/offers`, `/allowances` | 5 |
+| `/v1/tokens`, `/v1/tokens/{token}` | 5 |
+| `/v1/tokens/{token}/holders/{address}` (one holder and its rank) | 10 |
+| `/v1/tokens/{token}/holders` | 25 |
+| Balances or holders with `as_of_ledger` | 25 |
+| `POST /v1/snapshots` | 250 per job |
+| Each unverified token simulated in a balances response | +1 |
 
 A holder answer whose rank is still being computed (`rank: null` with
 `rank_note`) is not charged.
+
+### RWA API
+
+Page size: default 100, up to 200 (100 on Free). The response header
+`X-Lumeus-Credits` says what an answer was charged. When it is missing, the
+charge is not known: count the most that the request can cost.
+
+| Route | Weight |
+| --- | ---: |
+| `/v1/rwa/assets`, `/v1/rwa/assets/{asset}`, `/v1/rwa/issuers`, `/v1/rwa/issuers/{id}`, `/v1/rwa/resolve` | 5 |
+| `/v1/rwa/assets/{asset}/holders/{address}`, `/v1/rwa/assets/{asset}/permissions/{address}`, `/v1/rwa/accounts/{address}/positions` | 10 |
+| `/v1/rwa/assets/{asset}/controls` | 10, at most 25 |
+| `/v1/rwa/assets/{asset}/transfer-checks` | 15 |
+| `/v1/rwa/assets/{asset}/holders`, `/v1/rwa/assets/{asset}/supply` | 25 |
+| Every history: holder, supply, `/lifecycle`, `/controls/history`, `/permission-changes` | 25 |
+| `POST /v1/rwa/exports` | 250 per job, and 5 per started 100 rows |
+| `POST /v1/rwa/reports` | 500 per job, and 5 per started 100 rows |
+| `/coverage`, `/reconciliations`, `/v1/rwa/quotes`, `/v1/rwa/jobs`, downloads, `/v1/rwa/methods`, `/v1/rwa/corrections` | 0 |
+
+| Plan | Mainnet history | Requests at the same time | Rows in one Mainnet job | Space for files, Mainnet and Testnet | Free routes per minute |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Free | Last 30 days | 4 | No jobs | 0 and 32 MiB | 30 |
+| Starter | From the first recorded ledger | 8 | 100,000 | 1 GiB and 128 MiB | 60 |
+| Growth | From the first recorded ledger | 24 | 1,000,000 | 4 GiB and 512 MiB | 180 |
+| Business | From the first recorded ledger | 48 | 5,000,000 | 10 GiB and 1 GiB | 360 |
+| Enterprise | From the first recorded ledger | 128 | By agreement | 20 GiB and 2 GiB | 960 |
+
+A past date costs the same as now. Records of an asset begin at the ledger in
+[`coverage`](/rwa/accuracy#coverage), which is not the start of the chain. On
+Testnet every plan can order [exports and reports](/rwa/exports), Free with up
+to 100,000 rows.
 
 ### RPC
 
 RPC costs the method's credits plus one credit per started 64 KiB of response,
 so a small `getHealth` costs 2. Each call in a batch is charged on its own.
+Whole ledgers are large: on Mainnet `getLatestLedger` costs about 20 to 50 credits, and
+`getLedgers` about that much for each ledger. For the number of the newest ledger call
+`getHealth`.
 
 | Credits | Methods |
 | ---: | --- |
@@ -159,15 +239,19 @@ so a small `getHealth` costs 2. Each call in a batch is charged on its own.
 | 2 | `getTransactions`, `getLedgers`, `getEvents`, `getLedgerEntries`, `sendTransaction` |
 | 5 | `simulateTransaction` |
 
-A completed simulation that returns `result.error` is still charged. See
+A completed simulation that returns `result.error` is still charged, and so is a
+`sendTransaction` with the status `ERROR`; `TRY_AGAIN_LATER` costs nothing. See
 [RPC methods](/rpc/methods) for request and response ceilings.
 
 ### Webhooks
 
 On paid plans each event delivered on Mainnet costs 5 credits. Retries of an
-event are free; replays are billed as new deliveries. Testnet deliveries cost
+event are free. Testnet deliveries cost
 nothing on every plan; the Free Testnet endpoint is capped at 1,000 deliveries
-a UTC day. Management calls and test deliveries are free.
+a UTC day. Management calls and test deliveries are free. An event
+[sent again](/webhooks/recovery#send-failed-deliveries-again) counts and costs like a new
+delivery, with up to 128 events per job and one job at a time per endpoint, on every plan. On paid
+plans, each one on Testnet counts as a request of the day.
 
 | Plan | Endpoints per network | Watched addresses (across endpoints) | Mainnet | All-events endpoints |
 | --- | ---: | ---: | --- | --- |
@@ -179,24 +263,60 @@ a UTC day. Management calls and test deliveries are free.
 
 Each endpoint holds up to 1,000 watched addresses on every plan.
 
+### Streams
+
+A stream on Mainnet uses credits; see
+[its price](/guides/billing#prices-of-streams-and-payment-tracking).
+
+| Plan | Open streams per network | Watched addresses per stream |
+| --- | ---: | ---: |
+| Free | 1 | 10 |
+| Starter | 5 | 100 |
+| Growth | 25 | 1,000 |
+| Business | 100 | 1,000 |
+| Enterprise | Unlimited | 1,000 |
+
+Open streams count across all keys of the workspace. When you open
+one more, an older one ends with `stream_replaced`. A stream without an address, token or contract needs
+Enterprise. The plan's value is `max_stream_connections` in `/v1/plans`.
+
+### Payment Tracking
+
+Creating and reading payments on Mainnet uses credits; see
+[the prices](/guides/billing#prices-of-streams-and-payment-tracking).
+
+| Plan | Open payments per network | Payment addresses per network |
+| --- | ---: | ---: |
+| Free | 100 | 10 |
+| Starter | 10,000 | 1,000 |
+| Growth | 100,000 | 10,000 |
+| Business | 500,000 | 25,000 |
+| Enterprise | Unlimited | Unlimited |
+
+An open payment is one that still waits for money. A payment address is an
+address of yours that receives them. Over either limit, a new payment returns
+`402 plan_upgrade_required`. The values are `max_open_payment_orders` and
+`max_payment_addresses` in `/v1/plans`.
+
 ### Errors
 
 Error responses cost 0 credits, including `503 query_timeout` and `503 busy`.
 Two cases on Mainnet are charged:
 
-- An unknown transaction hash on `/transactions/{hash}` or
-  `/transactions/{hash}/activity` returns `404 not_found` and costs 50 credits,
+- An unknown transaction hash on `/v1/history/transactions/{hash}` or
+  `/v1/history/transactions/{hash}/events` returns `404 not_found` and costs 50 credits,
   because the lookup searched the full history.
-- An Activity read that started and was then abandoned by the client (the
-  connection closed before the answer) costs the route's minimum page charge
-  (at least 30 when its range is older than 90 days).
+- A History read that started and was then abandoned by the client (the
+  connection closed before the answer) costs the smallest amount of its route: 10 for account
+  history and account changes, 25 for token, contract and topic routes (75 when you gave a range
+  that reaches back more than 90 days), and 50 for a transaction.
 
 For exactly when a request is charged, see
 [plans and billing](/guides/billing#when-a-request-is-charged).
 
 The live weights are `credit_weights` in `/v1/plans`.
 
-## Assets API errors
+## Token and Wallet API errors
 
 | Status | Meaning |
 | --- | --- |
@@ -204,9 +324,9 @@ The live weights are `credit_weights` in `/v1/plans`.
 | `401` | Missing, revoked or wrong-network key |
 | `402` | The organization has used its monthly Mainnet credits |
 | `403` | A publishable key on a route it cannot call (holders, snapshots, `as_of_ledger`) or from an unlisted `Origin`, or an account whose email is not confirmed |
-| `404` | Unknown asset, or the address has no entry for it |
+| `404` | Unknown token, or the address has no entry for it |
 | `409` | `history_unavailable`: `as_of_ledger` cannot be answered from the balance history (start a snapshot job); or an `Idempotency-Key` reused with a different snapshot request |
-| `429` | Rate limit, the daily Testnet request cap, or too many snapshot jobs queued (`Retry-After: 60`) |
+| `429` | Rate limit, a daily Testnet cap (requests or data), or too many snapshot jobs queued (`Retry-After: 60`) |
 | `501` | `not_implemented`: `as_of_ledger` and snapshots are not available on this network |
 | `503` | `index_not_ready`, `busy` or `query_timeout` (lower `limit` first); wait `Retry-After` seconds |
 
@@ -215,7 +335,7 @@ Full code list: [errors](/guides/errors#error-codes).
 ## Check usage
 
 ```bash
-curl --fail-with-body "$ACTIVITY_URL/v1/usage" \
+curl --fail-with-body "$API_URL/v1/usage" \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
@@ -236,6 +356,9 @@ curl --fail-with-body "$ACTIVITY_URL/v1/usage" \
     "daily_requests_used": 1234,
     "daily_requests_limit": 10000,
     "daily_requests_remaining": 8766,
+    "daily_bytes_used": 5242880,
+    "daily_bytes_limit": 1000000000,
+    "daily_bytes_remaining": 994757120,
     "resets_at": "2026-10-23T00:00:00Z"
   }
 }
@@ -246,14 +369,16 @@ curl --fail-with-body "$ACTIVITY_URL/v1/usage" \
 | `monthly_credits_used`, `monthly_credits_remaining` | Mainnet credits this billing period. Testnet never adds to them. On plans without a credit limit (Enterprise), `monthly_credits_limit`, `monthly_credits_remaining` and `hard_cap` are left out |
 | `monthly_requests` | Charged requests on both networks this period, Testnet included at 0 credits |
 | `testnet.daily_requests_used` | Testnet requests admitted today (UTC), each RPC batch call counted |
-| `testnet.daily_requests_limit`, `testnet.daily_requests_remaining` | The daily cap and what is left; `null` on Enterprise (unlimited) |
+| `testnet.daily_requests_limit`, `testnet.daily_requests_remaining` | The daily request cap and what is left; `null` on Enterprise (unlimited) |
+| `testnet.daily_bytes_used` | Bytes of Testnet answers sent today, before compression. An answer is added when your next request arrives |
+| `testnet.daily_bytes_limit`, `testnet.daily_bytes_remaining` | The daily data cap and what is left; `null` on Enterprise (unlimited) |
 | `testnet.resets_at` | The next 00:00 UTC |
 
 `GET /v1/me` carries the same `testnet` block. The block is left out only when
 the counter cannot be read. Use `/v1/usage/breakdown` to group usage by key,
-network and route (including Assets routes; Testnet rows show 0 credits), and
+network and route (Testnet rows show 0 credits), and
 `/v1/usage/series` for daily or hourly buckets. `/v1/logs` lists the last 30 days of API-key requests, with the full request (path and query, or RPC params) and client IP;
-filter with `product=activity`, `assets` or `rpc`.
+filter with `product=activity` (History), `assets` (Token and Wallet), `streams`, `payments`, `rwa` or `rpc`.
 
 Paid webhook deliveries appear under the `webhooks` endpoint. Credits are 5 per
 delivered event, but deliveries are recorded in batches a few seconds after

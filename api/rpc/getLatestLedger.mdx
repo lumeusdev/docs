@@ -4,7 +4,7 @@ description: "Get the latest closed ledger, with its header and metadata XDR."
 openapi: "/api-reference/rpc/getLatestLedger.json POST /"
 ---
 
-Returns the latest ledger the node has closed: sequence, hash, close time, protocol version, and its header and close metadata XDR. The metadata makes the answer large (about 260 KB on Testnet, 1 to 2.3 MB on Mainnet), so on Mainnet it costs extra size credits. If you only need the tip, call `getHealth`.
+Returns the latest ledger the node has closed: sequence, hash, close time, protocol version, and its header and close metadata XDR. The metadata makes the answer large (about 0.3 to 0.6 MB on Testnet, 1 to 3 MB on Mainnet), so on Mainnet it costs about 20 to 50 credits. If you only need the number of the newest ledger, call [`getHealth`](/api/rpc/getHealth): 2 credits.
 
 The examples call Testnet with your key in `LUMEUS_API_KEY`; the SDK tabs use `@stellar/stellar-sdk` and the Python `stellar-sdk` ([SDK setup and errors](/rpc/sdks)). On Mainnet, use `https://rpc.lumeus.dev` and a `lum_live_` key.
 
@@ -36,6 +36,7 @@ console.log(JSON.stringify(await rpc('getLatestLedger'), null, 2));
 ```
 
 ```python Python
+# pip install requests
 import json
 import os
 
@@ -96,7 +97,7 @@ print(ledger.model_dump_json(by_alias=True, indent=2, exclude={"header_xdr", "me
 
 ## Result
 
-The fields of `result` (stellar-rpc 29). Fields marked "Present only when it applies" can be absent.
+The fields of `result` (stellar-rpc 30). Fields marked "Present only when it applies" can be absent.
 
 | Field | Type | Description |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 ---
 title: Browser keys
-description: Publishable keys for calling Activity, Assets and RPC from web pages.
+description: Publishable keys for calling History, Token, Wallet, RWA and RPC from web pages.
 ---
 
 A publishable key (`lum_pub_test_...` or `lum_pub_live_...`) is meant to be
@@ -12,8 +12,8 @@ cannot read responses made with them (see [CORS](#cors)).
 | Credential | Use it from | Can call |
 | --- | --- | --- |
 | `lum_test_...` / `lum_live_...` (full) | Your server, or the docs "Try it" and the dashboard | Everything the workspace allows |
-| `lum_test_...` / `lum_live_...` (read) | Your server, or the docs "Try it" and the dashboard | Product data routes and RPC methods except `sendTransaction` |
-| `lum_pub_test_...` / `lum_pub_live_...` | Browser pages | The Activity, Assets and RPC read routes [listed below](#what-a-publishable-key-can-call) |
+| `lum_test_...` / `lum_live_...` (read) | Your server, or the docs "Try it" and the dashboard | Data routes and RPC methods except `sendTransaction`; see [read-only keys](/guides/authentication#read-only-keys-and-expiry) |
+| `lum_pub_test_...` / `lum_pub_live_...` | Browser pages | The read routes [listed below](#what-a-publishable-key-can-call) |
 
 ## Create a publishable key
 
@@ -21,7 +21,7 @@ Create one in the dashboard under **API keys**, or from your server with a full
 key (the variables are set in the [quickstart](/quickstart)):
 
 ```bash
-curl --fail-with-body "$ACTIVITY_URL/v1/keys" \
+curl --fail-with-body "$API_URL/v1/keys" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   -H 'Content-Type: application/json' \
   --data '{
@@ -47,30 +47,30 @@ rotated publishable key keeps its origins and limits.
 
 ## Call the APIs from a page
 
-The same key works on the Activity, Assets and RPC hosts of its network:
+The same key works on the API host and the RPC host of its network:
 
 ```javascript
 const PUBLISHABLE_KEY = "lum_pub_test_..."; // from the dashboard
 const ACCOUNT = "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR";
 const headers = { Authorization: `Bearer ${PUBLISHABLE_KEY}` };
 
-// Recent activity
-const activity = await fetch(
-  `https://api-testnet.lumeus.dev/accounts/${ACCOUNT}/activity?limit=10`,
+// Recent history
+const history = await fetch(
+  `https://api-testnet.lumeus.dev/v1/history/accounts/${ACCOUNT}?limit=10`,
   { headers },
 ).then((r) => r.json());
 
 // Current balances
-const holdings = await fetch(
-  `https://assets-testnet.lumeus.dev/accounts/${ACCOUNT}/holdings`,
+const balances = await fetch(
+  `https://api-testnet.lumeus.dev/v1/wallets/${ACCOUNT}/balances`,
   { headers },
 ).then((r) => r.json());
 
-// Latest ledger
+// Number of the newest ledger: latest.result.latestLedger
 const latest = await fetch("https://rpc-testnet.lumeus.dev/", {
   method: "POST",
   headers: { ...headers, "Content-Type": "application/json" },
-  body: JSON.stringify({ jsonrpc: "2.0", id: "1", method: "getLatestLedger" }),
+  body: JSON.stringify({ jsonrpc: "2.0", id: "1", method: "getHealth" }),
 }).then((r) => r.json());
 ```
 
@@ -92,28 +92,37 @@ Which browser pages can read a response depends on the key:
 | Full or read key | Only `https://docs.lumeus.dev` (the "Try it" playground) and `https://app.lumeus.dev` (the dashboard). Every other website is blocked by the browser. |
 | Publishable key | The origins in its `allowed_origins` list |
 
-Lumeus never allows credentials (cookies) or a wildcard origin, and every
+Lumeus never allows credentials (cookies). Only the public `/v1/status` allows any origin. Every other
 response carries `Vary: Origin`. A preflight (`OPTIONS`) answers `204` and
 allows the `Authorization`, `Content-Type`, `Idempotency-Key`, `If-Match`,
-`If-None-Match` and `X-Request-Id` request headers, cached for 600 seconds.
+`If-None-Match` and `X-Request-Id` request headers, and the four that the JavaScript
+Stellar SDK sends (`X-Client-Name`, `X-Client-Version`, `X-App-Name` and
+`X-App-Version`), cached for 600 seconds.
 A page on an allowed origin can read these response headers, on errors too:
 
 `ETag`, `Link`, `Location`, `Retry-After`, `X-Request-Id`,
-`X-Lumeus-Operation-Id`, `X-Lumeus-Idempotency`, `RateLimit-Limit`,
+`X-Lumeus-Idempotency`, `X-Lumeus-Credits`, `RateLimit-Limit`,
 `RateLimit-Remaining` and `RateLimit-Reset`.
 
 So read `Retry-After` and `X-Request-Id` in your page as you would on a server.
+
+A path that no publishable key can call is different: the browser stops before it sends the request, and your
+page sees only a network error, without a status. Check the path against the
+[list below](#what-a-publishable-key-can-call).
 
 ## What a publishable key can call
 
 | Product | Allowed (`GET` only for REST) |
 | --- | --- |
-| Activity | `/accounts/{id}/activity`, `/accounts/{id}/contract-events`, `/assets/{asset}/activity`, `/contracts/{id}/activity`, `/transactions/{hash}/activity`, `/activity`, `/transactions/{hash}` |
-| Assets | `/accounts/{address}/holdings`, `/accounts/{address}/claimable-balances`, `/accounts/{address}/offers`, `/accounts/{address}/allowances`, `/assets`, `/assets/{asset}`. Not with `as_of_ledger`. |
+| History | `/v1/history/accounts/{address}`, `/v1/history/accounts/{address}/contract-events`, `/v1/history/accounts/{address}/changes`, `/v1/history/tokens/{token}`, `/v1/history/contracts/{contract}`, `/v1/history/transactions/{hash}`, `/v1/history/transactions/{hash}/events` |
+| Token | `/v1/tokens`, `/v1/tokens/{token}` |
+| Wallet | `/v1/wallets/{address}`, `/v1/wallets/{address}/balances`, `/v1/wallets/{address}/claimable-balances`, `/v1/wallets/{address}/offers`, `/v1/wallets/{address}/allowances`. Not with `as_of_ledger`. |
+| RWA | `/v1/rwa/assets`, `/v1/rwa/assets/{asset}`, `/v1/rwa/issuers`, `/v1/rwa/issuers/{id}`, `/v1/rwa/resolve` |
 | RPC | `getHealth`, `getNetwork`, `getVersionInfo`, `getFeeStats`, `getLatestLedger`, `getTransaction`, `getLedgerEntries`, `getLedgers`, `getTransactions`, `getEvents` |
 
-Everything else returns `403`: Assets holders, holder rank and snapshots, any
-`as_of_ledger` read, `/v1/*`, `/billing/*`, `/operations/*`, and RPC
+Everything else returns `403`: token holders, holder rank and snapshots, any
+`as_of_ledger` read, streams, payments, every other RWA route that needs a key,
+workspace, key, usage and billing routes, and RPC
 `sendTransaction` and `simulateTransaction`, alone or in a batch. Call those
 from your server with a secret key.
 
@@ -122,7 +131,7 @@ from your server with a secret key.
 | Status | Meaning |
 | --- | --- |
 | `403` | Missing or unlisted `Origin`, or a route or method publishable keys cannot call. |
-| `429` with a short `Retry-After` | The key's per-IP limit or the workspace rate limit. `Retry-After` is the time until the next request is admitted. |
+| `429` with a short `Retry-After` | The key's per-IP limit or the workspace rate limit. Each call in an RPC batch counts. `Retry-After` is the time until the next request is admitted. |
 | `429` with a longer `Retry-After` | The key reached `monthly_credit_cap`. It stays blocked until the next billing period (`Retry-After` counts the seconds) or until you raise or remove the cap. Other keys keep working. |
 | `429` with `Retry-After` up to a day | A Testnet key's workspace reached the daily Testnet request cap; it resets at 00:00 UTC. |
 | `402` | The workspace's monthly Mainnet credits are used up, as for any key. |

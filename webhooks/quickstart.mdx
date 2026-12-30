@@ -1,11 +1,11 @@
 ---
 title: Your first webhook
-description: Run a receiver, expose it with a tunnel, subscribe to a Testnet account and see a verified event.
+description: Run a receiver, expose it with a tunnel, watch a Testnet account and see a verified event.
 ---
 
 In about five minutes you will run a receiver on your machine, give it a public
-HTTPS address, subscribe it to a busy Testnet account and watch signed events
-arrive and pass verification. You need `curl`, `jq`, a tunnel tool
+HTTPS address, point a webhook for a busy Testnet account at it and watch signed
+events arrive and pass verification. You need `curl`, `jq`, a tunnel tool
 (`cloudflared` or `ngrok`) and one of Node.js 18+, Python 3.9+ or Go 1.22+.
 The Free plan includes one Testnet endpoint, and Testnet deliveries cost no
 credits.
@@ -19,14 +19,14 @@ with `whk_` and is shown once. Webhook keys belong to one network, and `lum_`
 API keys do not work here.
 
 Set these in your first terminal. The host selects the network:
-`webhooks-testnet.lumeus.dev` is Testnet, `webhooks.lumeus.dev` is Mainnet.
+`api-testnet.lumeus.dev` is Testnet, `api.lumeus.dev` is Mainnet.
 
 ```bash
 # Your Testnet webhook key (starts with whk_)
 export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
 
-export WEBHOOKS_URL='https://webhooks-testnet.lumeus.dev'
-# A busy Testnet account (the Friendbot) to subscribe to
+export WEBHOOKS_URL='https://api-testnet.lumeus.dev'
+# A busy Testnet account (Friendbot, which hands out free Testnet XLM) to watch
 export ACCOUNT='GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR'
 ```
 
@@ -69,7 +69,7 @@ curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/webhoo
 </Step>
 <Step title="Start the receiver">
 
-Start the receiver now, before the subscription exists, so the first live
+Start the receiver now, before the webhook exists, so the first live
 events find it running. Open a second terminal in the `lumeus-webhook` folder:
 
 <CodeGroup>
@@ -123,9 +123,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$RECEIVER_URL"
 ```
 
 </Step>
-<Step title="Create the subscription">
+<Step title="Create the webhook">
 
-Subscribe to transfers of the sample account. The response contains the
+Ask for the transfers of the sample account. The response contains the
 signing secret (`hmac_secret`) only this once. Pick one idempotency key for
 this create and keep it for any retry. On Linux without `uuidgen`, the command
 falls back to `/proc/sys/kernel/random/uuid` (or use
@@ -135,16 +135,16 @@ falls back to `/proc/sys/kernel/random/uuid` (or use
 export CREATE_KEY="${CREATE_KEY:-$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)}"
 ```
 
-Then create the subscription. The command writes the secret to
+Then create the webhook. The command writes the secret to
 `webhook-secret.txt` only on `201` or `202`, and never overwrites an existing
 secret file:
 
-{/* not-run: creates a webhook subscription */}
+{/* not-run: creates a webhook endpoint */}
 ```bash
 if [ -e webhook-secret.txt ]; then
-  echo 'webhook-secret.txt already exists; not creating another subscription' >&2
+  echo 'webhook-secret.txt already exists; not creating another webhook' >&2
 else
-  STATUS="$(curl -sS -o create.json -w '%{http_code}' "$WEBHOOKS_URL/v1/subscriptions" \
+  STATUS="$(curl -sS -o create.json -w '%{http_code}' "$WEBHOOKS_URL/v1/webhooks" \
     -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
     -H "Idempotency-Key: $CREATE_KEY" \
     -H 'Content-Type: application/json' \
@@ -152,6 +152,7 @@ else
       '{name:"first-webhook",target_url:$target,account:$account,event_types:["transfer"]}')")"
   if [ "$STATUS" = 201 ] || [ "$STATUS" = 202 ]; then
     (umask 077 && jq -r .hmac_secret create.json > webhook-secret.txt)
+    unset CREATE_KEY  # the next webhook needs a new one
   fi
   if [ -s create.json ]; then
     jq 'del(.hmac_secret)' create.json > subscription.json && rm create.json
@@ -195,41 +196,25 @@ that is not public HTTPS or does not resolve yet, or for an unknown body field
 `403` if your organization already has its Free endpoint (delete it or
 upgrade). Fix the cause and run the same command again with the same
 `CREATE_KEY`. A retry of a create that already succeeded returns `200` with
-the same subscription and no secret; if you lost the secret, rotate the
+the same endpoint and no secret; if you lost the secret, rotate the
 [signing key](/webhooks/lifecycle#rotate-a-signing-key).
-
-</Step>
-<Step title="Wait until the endpoint is active">
-
-Live matching starts once `effective_state` is `active`. Free and paid
-endpoints are `active` in the `201` create response, so you can skip this step.
-If yours shows `activating` (the create returned `202`), poll until it changes.
-A test sent while it is activating returns `409` with `Retry-After: 5`.
-
-```bash
-until [ "$(curl --fail-with-body -sS "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
-  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" | jq -r .effective_state)" = active ]; do
-  sleep 2
-done
-echo active
-```
 
 </Step>
 <Step title="Send a test event">
 
 A test sends one signed `webhook.test` event to your receiver and reports what
-it answered. It needs the subscription's current `ETag` in `If-Match`:
+it answered. It needs the endpoint's current `ETag` in `If-Match`:
 
 ```bash
 export ETAG="$(curl --fail-with-body -sS -o /dev/null -D - \
-  "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+  "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   | awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }')"
 ```
 
 {/* not-run: sends a test delivery */}
 ```bash
-curl --fail-with-body -sS -X POST "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/tests" \
+curl --fail-with-body -sS -X POST "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID/tests" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $ETAG" \
   -H "Idempotency-Key: $(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)"
@@ -272,7 +257,7 @@ Each line is a delivery whose signature and signed context passed
 verification. To see what failed instead, list recent deliveries:
 
 ```bash
-curl --fail-with-body -sS -G "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/deliveries" \
+curl --fail-with-body -sS -G "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID/deliveries" \
   --data-urlencode limit=5 \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" | jq '.deliveries[] | {event_id, status, attempts, response_code, last_error}'
 ```
@@ -280,21 +265,21 @@ curl --fail-with-body -sS -G "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/de
 </Step>
 <Step title="Clean up">
 
-The sample account is busy: about 335 matching transfers an hour, so it uses
-the Free plan's 1,000 deliveries a day in about 3 hours. After that, the
+The sample account is busy: often 2,000 or more matching transfers an hour, so it
+can use the Free plan's 1,000 deliveries a day in about half an hour. After that, the
 endpoint pauses until 00:00 UTC (see [Plans](/webhooks/overview#plans)).
-Delete the subscription when you are done; this also frees your Free endpoint:
+Delete the webhook when you are done; this also frees your Free endpoint:
 
 ```bash
 export ETAG="$(curl --fail-with-body -sS -o /dev/null -D - \
-  "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+  "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   | awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }')"
 ```
 
-{/* not-run: deletes the subscription */}
+{/* not-run: deletes the webhook endpoint */}
 ```bash
-curl --fail-with-body -sS -X DELETE "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+curl --fail-with-body -sS -X DELETE "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $ETAG" \
   -H "Idempotency-Key: $(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)" \
@@ -314,7 +299,7 @@ Stop the receiver and the tunnel with Ctrl+C.
   deduplication for production receivers.
 - [Webhooks overview](/webhooks/overview): event types, filters, plans and
   delivery guarantees.
-- [Manage subscriptions](/webhooks/lifecycle): pause, change filters or the
+- [Manage webhooks](/webhooks/lifecycle): pause, change filters or the
   target, and rotate the signing key.
 - [Go live on Mainnet](/webhooks/overview#go-live-on-mainnet): the Mainnet
   host, key and plan.

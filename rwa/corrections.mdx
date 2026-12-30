@@ -1,0 +1,158 @@
+---
+title: Corrections
+description: What changes when a recorded number was wrong, and how to read and check a correction.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+When we find that a recorded number was wrong, we do not change it silently. We
+publish a signed correction: which number, for which ledgers, from what to
+what, and why. Anyone can read the list without a key. It is empty as long as
+nothing had to be corrected.
+
+<RwaSetup />
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body "$RWA_URL/v1/rwa/corrections"
+```
+
+```js JavaScript
+const res = await fetch(`${process.env.RWA_URL}/v1/rwa/corrections`);
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const page = await res.json();
+for (const c of page._embedded.records) {
+  console.log(c.published_at, c.asset, c.reason);
+  for (const x of c.changes) console.log(' ', x.what, x.subject ?? '', x.old, '->', x.new);
+}
+```
+
+```python Python
+import os, requests
+
+res = requests.get(f"{os.environ['RWA_URL']}/v1/rwa/corrections", timeout=30)
+res.raise_for_status()
+for c in res.json()["_embedded"]["records"]:
+    print(c["published_at"], c["asset"], c["reason"])
+    for x in c["changes"]:
+        print(" ", x["what"], x["subject"] or "", x["old"], "->", x["new"])
+```
+
+</CodeGroup>
+
+This example was made for these docs with a test key. The change in it is
+invented to show the format, and says nothing about the real asset:
+
+```json
+{
+  "_embedded": {
+    "records": [
+      {
+        "id": 1,
+        "asset": "EUROB:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+        "reason": "Test: one balance was changed on purpose to show how a correction looks.",
+        "from_ledger": 66140000, "to_ledger": 66149823,
+        "old_data_version": 2, "new_data_version": 3,
+        "published_at": "2026-12-24T05:44:43Z",
+        "changes": [
+          {
+            "what": "balance", "subject": "GCBMX35VIBY2BM4C7UJ5D6V7ZRA6EW7M5ZTYBJO2DFHN3KTHHNYDZAV7",
+            "ledger": 66140000, "old": "5000000", "new": "4000000"
+          },
+          {"what": "units_held", "subject": null, "ledger": 66140000, "old": "1515000000", "new": "1514000000"}
+        ],
+        "payload_type": "application/vnd.lumeus.rwa.correction.v1+json",
+        "key_id": "ed25519-b4a315c1215b2f58"
+      }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `reason` | Why the old number was wrong, in one sentence |
+| `from_ledger`, `to_ledger` | The ledgers whose numbers changed |
+| `changes` | Each change: what, for which address (`subject`), and both values. Units are whole numbers of the smallest unit |
+| `old_data_version`, `new_data_version` | The version before and after |
+| `statement`, `signature` | The same facts as signed text. See [check the signature](#check-the-signature) |
+
+Use `asset=` for one asset. `cursor` and `limit` page through the list.
+
+## What to do when one is published
+
+1. **Get told.** Choose the event type `rwa.correction.published` for a
+   [webhook](/webhooks/rwa-events). It comes once per correction.
+2. **See if it touches you.** Compare `asset`, the ledger range and the
+   addresses with the numbers you stored.
+3. **Read again.** An answer without `data_version` uses the newest version.
+   With the old `data_version` you still get the old balances, so you can show
+   the difference. For the supply of a classic asset, the parts in liquidity
+   pools and claimable balances, and with them the total, are `unknown` for the
+   old version. See [data versions](/rwa/accuracy#data-versions).
+
+## Your signed reports
+
+When a correction changes what one of your [signed reports](/rwa/exports) says,
+you get a new report. You do not have to ask, and it costs nothing.
+
+- **Which reports:** those whose files are still kept when the correction is
+  published (30 days, or until you delete them), and only when the corrected report really says something
+  else.
+- **Where:** `GET /v1/rwa/jobs/{id}` of the old report names the new job in
+  `corrected_by`. The new job names the old one in `corrects`.
+- **The old files** stay until they expire, and their signature stays valid.
+  They show what we said at that time.
+- **The new report** has the new data version, its own 30 days and its own
+  downloads. After another correction the chain goes on from there.
+- **Many at once:** when a correction concerns many reports, the new ones are
+  made one after another. When there is no room for all, some come weeks later.
+- **Exports** are not made again. Order a new one if you need it.
+
+The job of the new report (trimmed, from the same test):
+
+```json
+{
+  "id": "4097072f-26f6-4cf0-be7e-bb633721d28b",
+  "kind": "audit_report",
+  "state": "ready",
+  "request": {
+    "kind": "audit_report",
+    "asset": "EUROB:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+    "as_of_ledger": 66140000, "data_version": 3
+  },
+  "charged_credits": 0,
+  "corrects": "9bcfa194-4c38-4eec-8af4-6f6c14632857",
+  "corrected_by": null
+}
+```
+
+## Check the signature
+
+The [programs for reports](/rwa/verify-report#check-the-file) also check a page
+of corrections, when you say so with `--corrections`. You need no key for either file:
+
+```bash
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/methods" -o keys.json
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/corrections" -o corrections.json
+```
+
+```bash
+node verify-report.mjs --corrections keys.json corrections.json
+```
+
+Only `statement` is signed, not the fields around it. It is a JSON text with
+the same facts: check it, then read the facts from it. In your own code,
+`verifyCorrection` returns them when the signature is right. The program fails with
+`nothing_to_check` when the page has no correction.
+
+## Limits
+
+`GET /v1/rwa/corrections` and `GET /v1/rwa/methods` cost no credits and need no key. Many
+calls in a short time answer `429`: wait `Retry-After` seconds.
+
+## Next
+
+- [Accuracy](/rwa/accuracy#data-versions): how data versions work.
+- [Watch an asset](/webhooks/rwa-events): the webhook for corrections.

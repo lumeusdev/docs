@@ -1,19 +1,19 @@
 ---
 title: Historical snapshots
-description: Holdings and holders at a past ledger, from recent history or a snapshot job.
+description: Holders of a token, or balances of an address, at a past ledger.
 ---
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
 Snapshots answer "what did this address hold, or who held this token, at ledger
 N?". Use them for airdrop lists, audits, and reconciling a past report. There
-are two ways: add `as_of_ledger` to a holdings or holders read for recent
-ledgers (instant), or start a snapshot job for any ledger (seconds to minutes).
+are two ways: add `as_of_ledger` when you read balances or holders at a recent
+ledger (instant), or start a snapshot job for any ledger (seconds to minutes).
 
 | Need | Use |
 | --- | --- |
-| A ledger from `read_view.bootstrap_ledger` up to about 64 ledgers behind the tip | `as_of_ledger` on [holdings](/assets-api/holdings) or [holders](/assets-api/holders) |
-| Holders at a past ledger for an asset with more than 100,000 holders | Snapshot job |
+| A ledger from `read_view.bootstrap_ledger` up to about 64 ledgers behind the tip | `as_of_ledger` on [balances](/wallets/balances) or [holders](/tokens/holders) |
+| Holders at a past ledger for a token with more than 100,000 holders | Snapshot job |
 | A ledger before `bootstrap_ledger` | Snapshot job |
 
 Both run on Testnet. On Mainnet, `as_of_ledger` reads and snapshot jobs answer
@@ -30,7 +30,7 @@ that far behind `read_view.as_of_ledger`. This picks a ledger about 80 minutes
 ago:
 
 ```bash
-LATEST=$(curl --fail-with-body -sS "$ASSETS_URL/assets/native" \
+LATEST=$(curl --fail-with-body -sS "$API_URL/v1/tokens/native" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" | jq .read_view.as_of_ledger)
 export LEDGER=$((LATEST - 1000))
 echo "$LEDGER"
@@ -43,35 +43,35 @@ echo "$LEDGER"
 ```bash curl
 export TRADER='GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV'
 
-curl --fail-with-body --get "$ASSETS_URL/accounts/$TRADER/holdings" \
+curl --fail-with-body --get "$API_URL/v1/wallets/$TRADER/balances" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   --data-urlencode "as_of_ledger=$LEDGER"
 
-curl --fail-with-body --get "$ASSETS_URL/assets/$ASSET/holders" \
+curl --fail-with-body --get "$API_URL/v1/tokens/$ASSET/holders" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   --data-urlencode "as_of_ledger=$LEDGER"
 ```
 
 ```js JavaScript
-const base = process.env.ASSETS_URL;
+const base = process.env.API_URL;
 const headers = { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` };
 const get = async (path) => {
   const res = await fetch(`${base}${path}`, { headers });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   return res.json();
 };
-const latest = (await get('/assets/native')).read_view.as_of_ledger;
+const latest = (await get('/v1/tokens/native')).read_view.as_of_ledger;
 const ledger = latest - 1000;
 const TRADER = 'GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV';
-const holdings = await get(`/accounts/${TRADER}/holdings?as_of_ledger=${ledger}`);
-const holders = await get(`/assets/${process.env.ASSET}/holders?as_of_ledger=${ledger}`);
-console.log(holdings.read_view.as_of_ledger, holdings._embedded.records.length, holders.holder_count);
+const balances = await get(`/v1/wallets/${TRADER}/balances?as_of_ledger=${ledger}`);
+const holders = await get(`/v1/tokens/${process.env.ASSET}/holders?as_of_ledger=${ledger}`);
+console.log(balances.read_view.as_of_ledger, balances._embedded.records.length, holders.holder_count);
 ```
 
 ```python Python
 import os, requests
 
-base = os.environ["ASSETS_URL"]
+base = os.environ["API_URL"]
 headers = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
 
 def get(path, **params):
@@ -79,16 +79,16 @@ def get(path, **params):
     res.raise_for_status()
     return res.json()
 
-ledger = get("/assets/native")["read_view"]["as_of_ledger"] - 1000
+ledger = get("/v1/tokens/native")["read_view"]["as_of_ledger"] - 1000
 TRADER = "GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV"
-holdings = get(f"/accounts/{TRADER}/holdings", as_of_ledger=ledger)
-holders = get(f"/assets/{os.environ['ASSET']}/holders", as_of_ledger=ledger)
-print(holdings["read_view"]["as_of_ledger"], len(holdings["_embedded"]["records"]), holders["holder_count"])
+balances = get(f"/v1/wallets/{TRADER}/balances", as_of_ledger=ledger)
+holders = get(f"/v1/tokens/{os.environ['ASSET']}/holders", as_of_ledger=ledger)
+print(balances["read_view"]["as_of_ledger"], len(balances["_embedded"]["records"]), holders["holder_count"])
 ```
 
 </CodeGroup>
 
-Trimmed holdings response at a past ledger:
+Trimmed balances response at a past ledger:
 
 ```json
 {
@@ -109,7 +109,7 @@ Trimmed holdings response at a past ledger:
   },
   "account": null,
   "read_view": {
-    "network": "testnet", "generation": "assets-testnet-v1-5253887",
+    "network": "testnet",
     "as_of_ledger": 5330463, "as_of_closed_at": null, "bootstrap_ledger": 5253887
   }
 }
@@ -126,15 +126,15 @@ it. History stores balances only, so at a past ledger:
   source and does not apply).
 - `include=closed` and simulated balances are not supported, and
   [publishable keys](/guides/browser-keys) get `403`.
-- Holders refuse assets with more than 100,000 current holders (`409`); use a
-  snapshot job.
+- Tokens with more than 100,000 current holders return `409`; use a snapshot job.
 
-On Testnet, `as_of_ledger` reads are free (one request toward the daily Testnet
-cap each). The Mainnet weight is 25 credits per started 100 records.
+On Testnet, `as_of_ledger` reads are free (one request each toward the
+[daily Testnet cap](/guides/limits#testnet-is-free)). The Mainnet price is 25 credits per
+started 100 records.
 
 ## Any past ledger: snapshot jobs
 
-A job computes holdings of one address or holders of one asset at any ledger
+A job computes the balances of one address or the holders of one token at any ledger
 from 63 up to the latest applied ledger. This example uses Testnet USDC (2,116
 holders at ledger 1234567, which is before the balance history). It needs `jq`
 and `uuidgen`:
@@ -144,7 +144,7 @@ and `uuidgen`:
 ```bash curl
 export SNAPSHOT_KEY="$(uuidgen)"
 
-JOB_ID=$(curl --fail-with-body -sS "$ASSETS_URL/snapshots" \
+JOB_ID=$(curl --fail-with-body -sS "$API_URL/v1/snapshots" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   -H "Idempotency-Key: $SNAPSHOT_KEY" \
   -H 'Content-Type: application/json' \
@@ -153,25 +153,25 @@ JOB_ID=$(curl --fail-with-body -sS "$ASSETS_URL/snapshots" \
 echo "$JOB_ID"
 
 while :; do
-  STATUS=$(curl --fail-with-body -sS "$ASSETS_URL/snapshots/$JOB_ID" \
+  STATUS=$(curl --fail-with-body -sS "$API_URL/v1/snapshots/$JOB_ID" \
     -H "Authorization: Bearer $LUMEUS_API_KEY" | jq -r .status)
   echo "$STATUS"
   case "$STATUS" in completed|failed) break ;; esac
   sleep 10
 done
 
-curl --fail-with-body -sS "$ASSETS_URL/snapshots/$JOB_ID" \
+curl --fail-with-body -sS "$API_URL/v1/snapshots/$JOB_ID" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" | jq '.result | del(.records)'
 ```
 
 ```js JavaScript
 import { randomUUID } from 'node:crypto';
 
-const base = process.env.ASSETS_URL;
+const base = process.env.API_URL;
 const auth = { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` };
 const key = randomUUID(); // reuse this key if you retry the POST
 
-const created = await fetch(`${base}/snapshots`, {
+const created = await fetch(`${base}/v1/snapshots`, {
   method: 'POST',
   headers: { ...auth, 'Idempotency-Key': key, 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -185,7 +185,7 @@ let job = await created.json();
 
 while (job.status === 'queued' || job.status === 'running') {
   await new Promise((r) => setTimeout(r, 10_000));
-  const res = await fetch(`${base}/snapshots/${job.id}`, { headers: auth });
+  const res = await fetch(`${base}/v1/snapshots/${job.id}`, { headers: auth });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   job = await res.json();
 }
@@ -196,12 +196,12 @@ console.log(job.result.holder_count, job.result.records.length, job.result.trunc
 ```python Python
 import os, time, uuid, requests
 
-base = os.environ["ASSETS_URL"]
+base = os.environ["API_URL"]
 auth = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
 key = str(uuid.uuid4())  # reuse this key if you retry the POST
 
 res = requests.post(
-    f"{base}/snapshots",
+    f"{base}/v1/snapshots",
     headers={**auth, "Idempotency-Key": key},
     json={
         "kind": "holders",
@@ -215,7 +215,7 @@ job = res.json()
 
 while job["status"] in ("queued", "running"):
     time.sleep(10)
-    res = requests.get(f"{base}/snapshots/{job['id']}", headers=auth, timeout=30)
+    res = requests.get(f"{base}/v1/snapshots/{job['id']}", headers=auth, timeout=30)
     res.raise_for_status()
     job = res.json()
 if job["status"] == "failed":
@@ -225,7 +225,7 @@ print(job["result"]["holder_count"], len(job["result"]["records"]), job["result"
 
 </CodeGroup>
 
-`POST /snapshots` answers `202` with `Location: /snapshots/{id}` and the job in
+`POST /v1/snapshots` answers `202` with `Location: /v1/snapshots/{id}` and the job in
 status `queued`. A completed job (live, trimmed to 1 of 2,116 records):
 
 ```json
@@ -265,8 +265,8 @@ status `queued`. A completed job (live, trimmed to 1 of 2,116 records):
 
 | Field | Rules |
 | --- | --- |
-| `kind` | `holdings` (with `address`) or `holders` (with `asset`); the other field returns `400` |
-| `address` / `asset` | A `G...`, `C...` or `M...` address, or an asset ID |
+| `kind` | `holdings` (the balances of an `address`) or `holders` (of an `asset`); sending the other field returns `400` |
+| `address` / `asset` | A `G...`, `C...`, `M...` or `W...` address, or a [token ID](/tokens/overview#name-a-token) |
 | `as_of_ledger` | At least 63 and at most the latest applied ledger |
 | `Idempotency-Key` header | Optional, 8 to 128 characters. Retrying with the same key and body returns the existing job with `200`; the same key with a different body answers `409 conflict` |
 
@@ -278,42 +278,54 @@ status `queued`. A completed job (live, trimmed to 1 of 2,116 records):
 | `checkpoint`, `ledgers_replayed` | The archive checkpoint used and the ledgers replayed after it |
 | `records` | Balances (holders sorted by balance, largest first), without paging |
 | `holder_count`, `zero_balances` | Non-zero holders, and zero-balance trustlines left out |
-| `truncated`, `note` | A holders result lists at most the top 10,000 holders. Beyond that `truncated` is `true`, `holder_count` still counts everyone, and `note` says so |
+| `truncated`, `note` | A result lists at most 10,000 records: the top holders, or the first balances by token. Beyond that `truncated` is `true`, `holder_count` still counts every holder, and `note` says so |
 | `entries_scanned`, `timings` | Work done, in entries and milliseconds |
 
 `status` moves from `queued` to `running` to `completed` (with `result`) or
-`failed` (with `error`). Jobs run one at a time, and an organization can have up
-to 5 jobs queued or running.
+`failed` (with `error`). Jobs inside the balance history take seconds and have a queue of their own, so jobs
+for older ledgers, which take minutes, never hold them up. In each queue organizations take turns. A job for a
+ledger of the last few minutes starts as soon as the history has reached that ledger.
+
+| Limit | Free | Paid plans |
+| --- | --- | --- |
+| Jobs queued or running | 2 | 5 |
+| Jobs started in 24 hours | 20 | No limit |
+| Finished jobs kept (the newest) | 100 | 1,000 |
+
+A finished job can be read for 30 days. Save results you need longer. A holders
+job at a ledger outside the balance history fails when the token has too many
+holders to compute (`error` says so).
 
 ### Credits
 
-On Testnet a job is free and counts as one request toward the daily Testnet
-cap. The Mainnet price is 250 credits, charged when the job completes and
+On Testnet a job is free and counts as one request toward the daily cap. The Mainnet price is 250 credits, charged when the job completes and
 released when it fails.
-Polling `GET /snapshots/{id}` is free. Publishable keys cannot start or read
-jobs.
+Polling `GET /v1/snapshots/{id}` is free. Finished results can be downloaded 10
+times a minute on Free and more often on paid plans; status polls do not count.
+Publishable keys cannot start or read jobs, and a read-only key can read them but
+not start one.
 
 ## Errors
 
 | Status | `code` | Meaning and what to do |
 | --- | --- | --- |
 | `400` | `invalid_request` | `as_of_ledger` is after the latest applied ledger or below 63, or the body or `Idempotency-Key` is invalid. Fix the request |
-| `403` | `forbidden` | A publishable key; use a secret key on your server |
+| `403` | `forbidden` | A publishable key, or a read-only key that starts a job; use a full secret key on your server |
 | `404` | `not_found` | No job with this ID in your organization |
-| `409` | `history_unavailable` | An `as_of_ledger` read the history cannot answer exactly. The message says why: before `bootstrap_ledger`, inside a repaired gap, newer than the last written batch, or an asset with more than 100,000 holders. Start a job, or retry the newest ledgers a few minutes later |
+| `409` | `history_unavailable` | An `as_of_ledger` read the history cannot answer exactly. The message says why: before `bootstrap_ledger`, in a short range without history, which the message names, newer than the last written batch, or a token with more than 100,000 holders. Start a job, or retry the newest ledgers a few minutes later |
 | `409` | `conflict` | The `Idempotency-Key` was used with a different body |
-| `429` | `rate_limited` | 5 jobs are already queued or running (wait `Retry-After`, 60 s), or the daily Testnet cap is reached (`Retry-After` counts down to 00:00 UTC) |
+| `429` | `rate_limited` | Your plan's number of jobs is already queued or running (wait `Retry-After`, 60 s), a Free organization started 20 jobs in 24 hours (`Retry-After`, 3600 s), finished results are downloaded too often, or a daily Testnet cap is reached (`Retry-After` counts down to 00:00 UTC) |
 | `501` | `not_implemented` | This network does not serve history (Mainnet today) |
 | `503` | `busy`, `query_timeout`, `index_not_ready`, `unavailable` | History busy, out of time, rebuilding, or the job queue is full; wait `Retry-After` |
 
 ```json
-{"code": "history_unavailable", "error": "balance history begins at ledger 5253887; for ledger 1234567 start a snapshot job (POST /snapshots)", "request_id": "req_6e1370516f62ed7da88a83d5"}
+{"code": "history_unavailable", "error": "balance history begins at ledger 5253887; for ledger 1234567 start a snapshot job (POST /v1/snapshots)", "request_id": "req_6e1370516f62ed7da88a83d5"}
 ```
 
 See [errors](/guides/errors) and [idempotency](/guides/idempotency).
 
 ## Next
 
-- [Token holders](/assets-api/holders): the current list and ranks.
+- [Token holders](/tokens/holders): the current list and ranks.
 - [Balance webhooks](/webhooks/balance-events): follow changes after a snapshot.
-- [Accuracy](/assets-api/accuracy): how each balance is determined.
+- [Accuracy](/tokens/accuracy): how each balance is determined.

@@ -1,0 +1,139 @@
+---
+title: Payment Tracking
+sidebarTitle: Overview
+description: Say which payment you expect, and Lumeus tells you when it arrives.
+---
+
+Remittance companies, anchors and other services take all deposits on one Stellar account. Then every
+payment lands in the same place, and somebody has to find out what it is for, whether
+the amount is right, and whether it came in time.
+
+Payment Tracking does that work. You tell Lumeus what you expect: an address, a reference,
+a token, an amount and a time limit. Lumeus reads every ledger, finds the payments that
+belong to it and gives you one answer: `waiting`, `partly_paid`, `paid`, `overpaid`,
+`expired` or `paid_late`.
+
+**Lumeus never holds your funds.** People pay straight to your address. Lumeus only reads
+the public network, never asks for a secret key and cannot move or return money.
+
+[Track your first payment](/payments/quickstart) on Testnet, without real money.
+
+## What you can build with Payment Tracking
+
+- **Cross-Border Payments and Remittances:** Give every transfer its own memo and pay out on the other side when it is
+  `paid`.
+- **Anchors and On/Off Ramps:** For each SEP-24 or SEP-6 withdrawal, create a payment with the account, the memo and the amount that you give
+  the wallet, and see when the tokens arrive, also when you issue the token yourself.
+- **Invoices in USDC:** Set the due date with `expires_at`, up to 365 days ahead. Several payments add up to one
+  invoice, and money that comes after the due date is marked as late.
+
+## How it works
+
+1. You expect money for a transfer, a withdrawal or an invoice. You create a payment with your own number
+   for it and a reference.
+2. You give the payer the address, the reference, the token and the amount.
+3. They pay from any wallet.
+4. You read the payment, or get a [`payment.updated` webhook](/payments/statuses#get-a-webhook-for-every-change),
+   and go on when it is `paid`.
+
+## The reference
+
+A reference tells two payments to the same address apart. Stellar has two kinds, and you can use
+either:
+
+- **Memo.** A memo is a short note that the sender attaches to a transaction. You give each
+  payment its own, for example the ID `1042`, and the payer must enter it.
+- **Muxed address.** A muxed address starts with `M` and is your normal `G...` address with a
+  number packed into it. The payer sends to that one address and has nothing else to enter, but
+  not every wallet and exchange can send to one.
+
+| Reference | Fields | Values |
+| --- | --- | --- |
+| Memo ID | `memo_type: "id"`, `memo` | A whole number from 0 to 18446744073709551615 |
+| Memo text | `memo_type: "text"`, `memo` | 1 to 28 bytes |
+| Memo hash or return | `memo_type: "hash"` or `"return"`, `memo` | 32 bytes, as hex or base64. Answers show base64 |
+| Muxed ID | `muxed_id` | A whole number as above. The answer has the finished `M...` address in `muxed_address` |
+| Muxed address | `address` with an `M...` address (`W...` for a contract) | Its number is the reference |
+| None | | Any money to the address that comes without a memo and without a muxed ID. Money with a memo does not count for it. For an address that you use for one payment only |
+
+Take one of them, not two. If you do not know which wallet the payer uses, take a memo ID.
+
+A memo works for normal payments. A contract call cannot have one: the network refuses it. So a payer with a contract
+wallet (`C...`) needs a muxed ID, and so does every payer when your own address is a contract. Without it the money is
+[unmatched](/payments/matching#unmatched-payments).
+
+## The token
+
+| `token` | Means | Amount |
+| --- | --- | --- |
+| `native` | XLM, the coin of the network | `amount` or `amount_raw` |
+| `CODE:ISSUER` | A token such as `USDC` with the account that issues it. The code alone is not enough: anyone can issue a token called `USDC` | `amount` or `amount_raw` |
+| `C...` | A token that is a contract of its own | `amount_raw` only |
+
+`amount` is a decimal text such as `"25.00"`, with at most 7 decimals. `amount_raw` is the same
+amount in the token's smallest unit: for XLM and `CODE:ISSUER` tokens, `"1"` means 0.0000001 and `"10000000"` means 1. A contract
+token chooses its own number of decimals, so send `amount_raw`, and read the `_raw` fields in the answer.
+The [token registry](/tokens/registry) has the decimals of each token.
+
+Ask for a contract token only if you trust its contract. Lumeus counts what the contract reports, and a dishonest
+one can report a transfer that never happened.
+
+The address can also be the account that issues the token. That is how an anchor gets its own token back when a
+customer withdraws. Create the payment with a memo or a muxed ID as for any other token. The network takes the
+returned tokens out of circulation, so they do not show in the balance of your account. The [History API](/history/overview) shows such a payment as a
+`burn`, with the memo but without a muxed ID. The filter `direction=in` leaves it out; use `type=burn`.
+
+To receive a `CODE:ISSUER` token of somebody else, your account needs a *trustline* first: a setting that says it
+accepts this token. Without it, the payment fails.
+
+## Endpoints
+
+The host selects the network: `https://api-testnet.lumeus.dev` or `https://api.lumeus.dev`.
+They take the same `lum_` key as the other Lumeus APIs, except Webhooks. A read-only key can use the `GET` routes.
+
+| Request | What it does |
+| --- | --- |
+| `POST /v1/payments` | Say which payment you expect |
+| `GET /v1/payments/{id}` | Read one payment |
+| `GET /v1/payments` | List payments. Filter with `status`, `address` or `order_id` |
+| `POST /v1/payments/{id}/cancel` | Stop waiting for a payment |
+| `GET /v1/payments/unmatched` | List money that belongs to no payment |
+| `POST /v1/payments/{id}/match` | Assign such money by hand |
+
+Use these from your server. Publishable browser keys do not work here, because your payments are
+private.
+
+Lists show the newest first, 20 at a time and up to 100 with `limit`. Follow the path in `_links.next.href` for
+more. To find a payment by your own number, use the list with `order_id`.
+
+## Limits
+
+| Per network | Free | Starter | Growth | Business | Enterprise |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open payments | 100 | 10,000 | 100,000 | 500,000 | Unlimited |
+| Addresses you receive on | 10 | 1,000 | 10,000 | 25,000 | Unlimited |
+
+- A payment is open while it is `waiting` or `partly_paid`. An address counts from the first payment that you create for it
+  until 90 days after the latest `expires_at` of its payments, also when they were paid or cancelled earlier. If all its payments are cancelled and none ever got money, its place is
+  free [7 days after the last cancel](/payments/matching#what-counts). At a limit, a new payment answers `402 plan_upgrade_required`.
+- `expires_at` can be up to 365 days ahead.
+- Tracking is free on Testnet and uses credits on Mainnet; see [the prices](/guides/billing#prices-of-streams-and-payment-tracking).
+  On the Free plan, Mainnet needs a [card check](/guides/billing#card-check-for-mainnet-on-free).
+
+## Common mistakes
+
+- **No memo.** The most common one. Show the memo as clearly as the address, say that money without it
+  cannot be recognized, and offer a copy button or a QR code. Look at your
+  [unmatched payments](/payments/matching#unmatched-payments) every day.
+- **A token code without its issuer.** `USDC` is refused. Use `USDC:G...` with the issuer that you trust.
+- **`amount` for a contract token.** It answers `400`. Send `amount_raw`.
+- **The same reference for two open payments with the same address and token.** It answers `409`. Give every payment its own number and do
+  not start again at 1.
+- **Paying out on an unverified webhook.** Anyone can send a request to your URL that says `paid`.
+  [Verify the signature](/webhooks/receive), or read the payment from the API before you go on.
+
+## Next
+
+- [Your first tracked payment](/payments/quickstart)
+- [Payment statuses](/payments/statuses): what to do for each.
+- [How payments are matched](/payments/matching): what counts and what does not.

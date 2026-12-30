@@ -1,14 +1,17 @@
 ---
-title: Holdings
+title: Balances
 description: Every balance an address holds, with spendable amounts and the account's XLM reserve.
 ---
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
-Holdings lists everything one address holds: XLM, trustlines, liquidity pool
-shares, and SAC and custom-token balances held in contract storage, including
-archived ones. Use it for a wallet portfolio or to check what an address can
-spend right now.
+This route lists everything one address holds: XLM, tokens of an issuer, shares of
+liquidity pools and tokens of smart contracts, including archived balances. Use it
+for a wallet portfolio or to check what an address can spend right now.
+
+An account keeps each token of an issuer in a **trustline**: its opt-in to hold that
+token, with the balance in it. The same token in the hands of a smart contract is
+kept by the token's Stellar Asset Contract (**SAC**).
 
 <TestnetSetup />
 
@@ -20,13 +23,13 @@ three trustlines and open offers:
 ```bash curl
 export TRADER='GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV'
 
-curl --fail-with-body "$ASSETS_URL/accounts/$TRADER/holdings" \
+curl --fail-with-body "$API_URL/v1/wallets/$TRADER/balances" \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
 ```js JavaScript
 const TRADER = 'GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV';
-const res = await fetch(`${process.env.ASSETS_URL}/accounts/${TRADER}/holdings`, {
+const res = await fetch(`${process.env.API_URL}/v1/wallets/${TRADER}/balances`, {
   headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
 });
 if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
@@ -41,7 +44,7 @@ import os, requests
 
 TRADER = "GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV"
 res = requests.get(
-    f"{os.environ['ASSETS_URL']}/accounts/{TRADER}/holdings",
+    f"{os.environ['API_URL']}/v1/wallets/{TRADER}/balances",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     timeout=30,
 )
@@ -107,7 +110,7 @@ Trimmed live response (2 of 4 records):
 
 ## Ordering
 
-Records are sorted by asset ID in byte order (uppercase codes before `native`,
+Records are sorted by token ID in byte order (uppercase codes before `native`,
 so `CETES:...`, `USDC:...`, then `native`). Follow `_links.next.href` for the
 next page; it is absent on the last page.
 
@@ -115,18 +118,18 @@ next page; it is absent on the last page.
 
 | Field | Meaning |
 | --- | --- |
-| `asset`, `asset_type` | Asset ID (`native`, `CODE:ISSUER`, `C...` or `pool:...`) and its type |
+| `asset`, `asset_type` | [Token ID](/tokens/overview#name-a-token) (`native`, `CODE:ISSUER`, `C...` or `pool:...`) and its type |
 | `kind` | `native`, `trustline`, `pool_share` or `contract` (a balance in contract storage) |
-| `contract_id` | The SAC of a classic asset, or the token contract |
+| `contract_id` | The SAC of a classic asset (`CODE:ISSUER`), or the token contract |
 | `code`, `issuer`, `name`, `symbol`, `decimals` | Token identity and metadata |
 | `balance`, `balance_raw` | Decimal string and exact integer string |
-| `source`, `verified` | How the balance was read; see [accuracy](/assets-api/accuracy) |
-| `archived`, `live_until_ledger` | The contract entry is in the hot archive (still owned, never shown as zero), and the ledger its storage lives until |
+| `source`, `verified` | How the balance was read; see [accuracy](/tokens/accuracy). The contract of a [yield token](/tokens/accuracy#yield-tokens) can report more |
+| `archived`, `live_until_ledger` | The contract entry is in the [hot archive](/tokens/accuracy#archived-balances) (still owned, never shown as zero), and the ledger its storage lives until |
 | `authorized`, `maintain_liabilities`, `clawback` | Trustline or SAC flags. `maintain_liabilities` is the raw `AUTHORIZED_TO_MAINTAIN_LIABILITIES` bit, so a fully authorized trustline reads `authorized: true, maintain_liabilities: false` |
 | `limit`, `buying_liabilities`, `selling_liabilities` | Trustline limit and liabilities from open offers |
 | `spendable` | What can be sent now (see below) |
 | `last_modified_ledger` | Ledger that last changed this entry |
-| `flags` | Registry flags of the token, such as `auth_revocable`, `unverified_token`, `impersonation_risk` or `likely_spam` ([registry](/assets-api/registry#flags)) |
+| `flags` | Registry flags of the token, such as `auth_revocable`, `unverified_token`, `impersonation_risk` or `likely_spam` ([registry](/tokens/registry#flags)) |
 | `paging_token` | Opaque cursor of this record. Follow `_links.next.href` instead of building URLs from it |
 
 ### Null rules
@@ -134,7 +137,7 @@ next page; it is absent on the last page.
 A field in the table that does not apply to the record is `null`. Fields
 outside the table appear only when they apply: `closed_ledger` and
 `last_balance` on records (with `include=closed`), and `muxed_input` on the
-response when you asked with a muxed `M...` address.
+response when you asked with a muxed `M...` or `W...` address.
 
 - XLM has `issuer`, `limit`, `authorized`, `maintain_liabilities` and
   `clawback` set to `null`.
@@ -154,22 +157,51 @@ response when you asked with a muxed `M...` address.
 - In the example, 49,309.81 USDC is locked in offers, so only 5,506.26 is
   spendable.
 
+## Can an account receive a token?
+
+Ask for that one token, with `include=zero`. Without it a trustline whose balance is zero is left
+out, and an account that is ready looks like one that is not.
+
+```bash
+export TOKEN='USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+
+curl --fail-with-body -G "$API_URL/v1/wallets/$TRADER/balances" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "asset=$TOKEN" \
+  --data-urlencode 'include=zero'
+```
+
+| The answer | What it means for a payment |
+| --- | --- |
+| `account` is `null` | The account does not exist. Fund it with XLM first |
+| No record | It has no trustline, so the payment fails |
+| `authorized` is `false` | The issuer has to approve the account first |
+| `limit` minus `balance` minus `buying_liabilities` is less than your amount | The trustline has too little room |
+| None of these | It can receive the token now |
+
+A `C...` address needs no trustline: the answer has no `account`, and no record only means that it
+holds none of the token now. But if the [token's `flags`](/tokens/registry) contain `auth_required`, the issuer
+has to approve a `C...` address too before its first payment, and no record then means that it is not
+approved. The issuer of a token needs no trustline either. XLM needs only an account that
+exists. The answer holds for the ledger in `read_view`, so ask shortly before you pay.
+
 ## Account block
 
 For a `G...` address the response adds `account`, the account entry itself.
 For a `C...` address it is absent. For a valid `G...` address that does not
 exist on the network (never funded, or merged), the response is `200` with
 `"account": null` and no records, so check it before reading
-`account.spendable`.
+`account.spendable`. Signers and thresholds are in the
+[wallet profile](/wallets/overview#wallet-profile).
 
 | Field | Meaning |
 | --- | --- |
 | `id`, `sequence` | Account ID and its sequence number (string) |
 | `balance`, `spendable` | XLM balance, and XLM that can be sent now |
-| `minimum_balance`, `base_reserve` | Reserve the account must keep: `(2 + subentries + sponsoring - sponsored) * base_reserve` |
+| `minimum_balance`, `base_reserve` | [Reserve](/wallets/overview#why-not-all-xlm-can-be-spent) the account must keep: `(2 + subentries + sponsoring - sponsored) * base_reserve` |
 | `subentries`, `sponsoring`, `sponsored` | Counts that set the reserve |
 | `buying_liabilities`, `selling_liabilities` | XLM liabilities from open offers |
-| `flags`, `home_domain` | Account flags bitmask and home domain (`""` when unset) |
+| `flags`, `home_domain` | Account flags as a number, a sum of `1` (`auth_required`), `2` (`auth_revocable`), `4` (`auth_immutable`) and `8` (`auth_clawback_enabled`), and the home domain (`""` when unset) |
 | `last_modified_ledger` | Ledger that last changed the account |
 
 ## Parameters
@@ -177,14 +209,14 @@ exist on the network (never funded, or merged), the response is `200` with
 | Parameter | Default | Rules |
 | --- | --- | --- |
 | `kind` | all | Comma list of `native`, `trustline`, `pool_share`, `contract`; other values return `400` |
-| `asset` | all | One asset ID |
+| `asset` | all | One token ID |
 | `min_balance` | none | Leave out balances below this decimal |
-| `include` | none | Comma list: `zero` (zero-balance trustlines), `closed` (previously held, with `closed_ledger` and `last_balance`), `unverified` (custom tokens with an unrecognized layout, simulated, see [accuracy](/assets-api/accuracy)) |
-| `as_of_ledger` | current | Holdings at a past ledger; see [snapshots](/assets-api/snapshots). Not with `include=closed` |
+| `include` | none | Comma list: `zero` (zero-balance trustlines), `closed` (previously held, with `closed_ledger` and `last_balance`), `unverified` (custom tokens with an unrecognized layout, simulated, see [accuracy](/tokens/accuracy)) |
+| `as_of_ledger` | current | Balances at a past ledger; see [snapshots](/tokens/snapshots). Not with `include=closed` |
 | `limit` | 50 | Values above 200 are lowered to 200 |
 | `cursor` | none | From `_links.next.href` |
 
-Holdings is allowed for [publishable keys](/guides/browser-keys) (without
+This route is allowed for [publishable keys](/guides/browser-keys) (without
 `as_of_ledger`), so a wallet page can call it from the browser.
 
 ## Credits
@@ -192,7 +224,7 @@ Holdings is allowed for [publishable keys](/guides/browser-keys) (without
 On Mainnet: 5 credits per started 100 records, so a 4-record page costs 5
 credits. With `as_of_ledger` the read costs 25 per 100 records, and each
 unverified token simulated with `include=unverified` adds 1. Testnet requests
-cost 0 credits and count toward the daily Testnet cap of 10,000 requests.
+cost 0 credits and count toward the [daily Testnet cap](/guides/limits#testnet-is-free).
 
 ## Errors
 
@@ -200,16 +232,16 @@ cost 0 credits and count toward the daily Testnet cap of 10,000 requests.
 | --- | --- | --- |
 | `400` | `invalid_request` | Fix the address, parameter or cursor |
 | `401` | `unauthorized` | Check the key and that it matches the host's network |
-| `402` | `payment_required` | Mainnet credits are used up; upgrade or wait for the monthly reset |
-| `429` | `rate_limited` | Wait `Retry-After`. Over the daily Testnet cap it counts down to 00:00 UTC |
+| `402` | `card_required`, `payment_required` | Mainnet only: verify a card on Free, or the monthly credits are used up; upgrade or wait for the monthly reset |
 | `403` | `forbidden` | A publishable key used `as_of_ledger` or a disallowed Origin |
-| `409`, `501` | `history_unavailable`, `not_implemented` | Only with `as_of_ledger`; see [snapshots](/assets-api/snapshots) |
+| `409`, `501` | `history_unavailable`, `not_implemented` | Only with `as_of_ledger`; see [snapshots](/tokens/snapshots) |
+| `429` | `rate_limited` | Wait `Retry-After`. Over a daily Testnet cap it counts down to 00:00 UTC |
 | `503` | `busy`, `index_not_ready`, `query_timeout` | Retry after `Retry-After`; for `query_timeout` lower `limit` first, never repeat it unchanged |
 
 See [errors](/guides/errors) for the body and retry rules.
 
 ## Next
 
-- [Claims, offers, allowances](/assets-api/account-state): what locks the liabilities.
-- [Token registry](/assets-api/registry): metadata and flags to show beside a balance.
-- [Balance webhooks](/webhooks/balance-events): get pushed when a holding changes.
+- [Claims, offers, allowances](/wallets/account-state): what locks the liabilities.
+- [Token registry](/tokens/registry): metadata and flags to show beside a balance.
+- [Balance webhooks](/webhooks/balance-events): get a push when a balance changes.

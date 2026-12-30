@@ -5,7 +5,8 @@ description: List every holder of a token at a past ledger and compute each one'
 ---
 
 An airdrop needs a fixed list: who held the token at a chosen ledger, and how
-much. The Assets API answers holders at a past ledger with `as_of_ledger`, so
+much. The [Token API](/tokens/overview) answers holders at a past ledger (a ledger
+is one block of the network, about every 5 seconds) with `as_of_ledger`, so
 the list does not change while you compute allocations or when people move
 funds afterwards.
 
@@ -30,11 +31,11 @@ One request shows the holder count at that ledger and confirms the history
 answers it:
 
 ```bash
-curl --fail-with-body -G "$ASSETS_URL/assets/$ASSET/holders" \
+curl --fail-with-body -G "$API_URL/v1/tokens/$ASSET/holders" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   --data-urlencode "as_of_ledger=$SNAPSHOT_LEDGER" \
   --data-urlencode 'limit=1' \
-  | jq '{holder_count, read_view}'
+  | jq '{holder_count, read_view: (.read_view | {network, as_of_ledger, bootstrap_ledger})}'
 ```
 
 ```json
@@ -42,9 +43,7 @@ curl --fail-with-body -G "$ASSETS_URL/assets/$ASSET/holders" \
   "holder_count": 55,
   "read_view": {
     "network": "testnet",
-    "generation": "assets-testnet-v1-5253887",
     "as_of_ledger": 5300000,
-    "as_of_closed_at": null,
     "bootstrap_ledger": 5253887
   }
 }
@@ -62,13 +61,13 @@ balance with integer math. It writes `airdrop.csv`.
 // Node 18+: save as airdrop.mjs and run `node airdrop.mjs`
 import { writeFileSync } from 'node:fs';
 
-const { ASSETS_URL, ASSET, SNAPSHOT_LEDGER, AIRDROP_TOTAL, LUMEUS_API_KEY } = process.env;
+const { API_URL, ASSET, SNAPSHOT_LEDGER, AIRDROP_TOTAL, LUMEUS_API_KEY } = process.env;
 const headers = { Authorization: `Bearer ${LUMEUS_API_KEY}` };
 
 const holders = [];
-let href = `/assets/${ASSET}/holders?as_of_ledger=${SNAPSHOT_LEDGER}&limit=200`;
+let href = `/v1/tokens/${ASSET}/holders?as_of_ledger=${SNAPSHOT_LEDGER}&limit=200`;
 while (href) {
-  const response = await fetch(new URL(href, ASSETS_URL), { headers });
+  const response = await fetch(new URL(href, API_URL), { headers });
   const page = await response.json();
   if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
   holders.push(...page._embedded.records);
@@ -93,12 +92,12 @@ import os
 
 import requests
 
-base, asset = os.environ["ASSETS_URL"], os.environ["ASSET"]
+base, asset = os.environ["API_URL"], os.environ["ASSET"]
 ledger, total = os.environ["SNAPSHOT_LEDGER"], int(os.environ["AIRDROP_TOTAL"])
 headers = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
 
 holders = []
-href = f"/assets/{asset}/holders?as_of_ledger={ledger}&limit=200"
+href = f"/v1/tokens/{asset}/holders?as_of_ledger={ledger}&limit=200"
 while href:
     response = requests.get(base + href, headers=headers, timeout=60)
     page = response.json()
@@ -145,20 +144,20 @@ get the same rows.
 - A ledger after the latest applied one is `400`. A ledger the history cannot
   answer exactly (before `bootstrap_ledger`, or the last few minutes) is
   `409 history_unavailable`; the message says which.
-- Assets with more than 100,000 current holders return `409`; use a snapshot
+- Tokens with more than 100,000 current holders return `409`; use a snapshot
   job.
-- Publishable (`lum_pub_`) keys cannot use `as_of_ledger`.
+- Publishable (`lum_pub_...`) keys cannot use `as_of_ledger`.
 
 ## Older ledgers
 
 For a ledger before `bootstrap_ledger`, or a token with more than 100,000
 holders, start a snapshot job. It returns up to the top 10,000 holders at any
-ledger from 63 on. On Testnet the job is free (one request toward the daily
-Testnet cap):
+ledger from 63 on. On Testnet the job is free (one request toward the
+[daily Testnet cap](/guides/limits#testnet-is-free)):
 
 {/* not-run: starts a snapshot job (a write) */}
 ```bash
-curl --fail-with-body "$ASSETS_URL/snapshots" \
+curl --fail-with-body "$API_URL/v1/snapshots" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)" \
   -H 'Content-Type: application/json' \
@@ -166,22 +165,22 @@ curl --fail-with-body "$ASSETS_URL/snapshots" \
     '{kind: "holders", asset: $asset, as_of_ledger: $ledger}')"
 ```
 
-Poll `GET /snapshots/{id}` until `status` is `completed`, then read
-`result.records`. If `result.truncated` is `true`, the token had more than
+Poll `GET /v1/snapshots/{id}` (the `id` of the answer) until `status` is
+`completed`, then read `result.records`. If `result.truncated` is `true`, the token had more than
 10,000 holders at that ledger and the list holds only the largest 10,000: the
 airdrop would leave out the smallest holders, so decide whether that is
-acceptable before you distribute. See [Historical snapshots](/assets-api/snapshots) for the
+acceptable before you distribute. See [Historical snapshots](/tokens/snapshots) for the
 full job flow.
 
 ## Credits
 
-On Testnet these reads are free: the script above makes 2 requests toward the
-daily Testnet cap of 10,000. On Mainnet, `as_of_ledger` reads answer
+On Testnet these reads are free: the check and the script above make one request each, plus one for every further 200 holders, toward the
+[daily Testnet cap](/guides/limits#testnet-is-free). On Mainnet, `as_of_ledger` reads answer
 `501 not_implemented`, so this recipe runs on Testnet only. See
 [Limits and credits](/guides/limits).
 
 ## Next
 
-- [Historical snapshots](/assets-api/snapshots): past-ledger reads and jobs.
+- [Historical snapshots](/tokens/snapshots): past-ledger reads and jobs.
 - [Top holders of a token](/recipes/top-holders): the current ranking.
-- [Holders](/assets-api/holders): filters and one holder's rank.
+- [Token holders](/tokens/holders): filters and one holder's rank.

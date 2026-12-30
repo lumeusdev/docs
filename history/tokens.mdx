@@ -3,18 +3,19 @@ title: Token classification
 description: Which contract events become token_transfer records and which stay contract_event.
 ---
 
-**In short:** a SEP-41 `transfer`, `mint`, `burn` or `clawback` event becomes a
+**In short:** a standard token event (SEP-41, the token interface of Stellar),
+a `transfer`, `mint`, `burn` or `clawback` event becomes a
 `token_transfer` record with `from`, `to` and `amount`. Every other successful
 contract event stays a `contract_event` with its topics and data.
 
 This page explains exactly which event shapes count as token movements, so you
 know which route and which `kind` to read. Lumeus classifies events with the
-Stellar SDK token transfer processor (`go-stellar-sdk` v0.7.3).
+Stellar SDK token transfer processor (`go-stellar-sdk` v0.9.0).
 
 For example, a contract event with topics `["transfer", from, to]` (both
 addresses) and the `i128` data `5000000` becomes a `token_transfer` with `from` = topic 1, `to` = topic 2
 and `amount_raw` `"5000000"`. An `["approve", owner, spender]` event stays a
-`contract_event` of `type` `approve`, like the record on [events](/activity/events).
+`contract_event` of `type` `approve`, like the record on [events](/history/events).
 
 ## Requirements for every token event
 
@@ -70,8 +71,9 @@ Stellar Asset Contract `mint` or `clawback` carries the asset String in topic 2
 and keeps `to`/`from` = topic 1.
 
 `to_muxed_id` becomes `to_muxed_id` (U64), `to_muxed_hash` (Bytes, hex) or
-`to_muxed_text` (String). `to_muxed_address` is added when the recipient is a
-`G` account.
+`to_muxed_text` (String). With a `to_muxed_id`, `to_muxed_address` is added: an `M...`
+address when the recipient is a `G` account, and from Protocol 30 a `W...` address
+when it is a contract.
 
 </Accordion>
 
@@ -92,6 +94,10 @@ fills `asset` (`native` or `CODE:ISSUER`) and `issuer` for mint, burn and
 clawback. A custom contract cannot claim a SAC asset this way, because the
 contract ID must match.
 
+When an issuer approves or freezes a holder, also with a classic operation such as
+`set_trust_line_flags`, Stellar emits an event `set_authorized` of this contract. It moves no
+money, so it is a `contract_event`.
+
 ## Custom contract tokens
 
 A qualifying event from any other contract is a custom token movement:
@@ -110,11 +116,11 @@ A non-conforming event keeps `kind: "contract_event"`, its first-topic name as
 `type` (or `event` when the first topic is not a Symbol), decoded `topics` and
 `data`, and exact `topics_xdr` and `data_xdr`. It has no `from`, `to` or `amount`.
 
-It is filed under the emitting contract, so it is not in
-`/accounts/{id}/activity`. Addresses in topics 1 to 3 are indexed: find the
+It is filed under the emitting contract, so the history of an account that it names
+does not have it. Addresses in topics 1 to 3 are indexed: find the
 events that name an address with
-[`GET /accounts/{id}/contract-events`](/activity/contract-events), or one
-contract's events with `/contracts/{id}/activity?topic1={address}` (also
+[`GET /v1/history/accounts/{address}/contract-events`](/history/contract-events), or one
+contract's events with `/v1/history/contracts/{contract}?topic1={address}` (also
 `topic2`, `topic3`). Addresses inside `data` are not indexed.
 
 For webhooks, an `account` filter never matches a `contract_event`, but an

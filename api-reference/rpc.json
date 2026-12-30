@@ -3,7 +3,7 @@
   "info": {
     "title": "Lumeus RPC",
     "version": "2026-09-15",
-    "description": "Lumeus RPC: Stellar JSON-RPC 2.0 over `POST /`, with Lumeus keys, metering and limits. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Business plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet is free: Testnet requests cost no credits and are never billed. Each organization can make 10,000 Testnet requests a day across Activity, Assets and RPC (unlimited on Enterprise); the count resets at 00:00 UTC, and a request over it answers 429 rate_limited with Retry-After set to the seconds until then. Mainnet requests draw from the plan's monthly credits. A Mainnet call costs its method credits plus one credit per started 64 KiB of response. Each call of a batch counts as one request, and a batch that would cross the daily Testnet cap is refused whole. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer <key>`. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it (the other network answers 401). Publishable `lum_pub_…` keys call read-only methods only, from an allowed browser origin. Dashboard sessions and webhook keys are not accepted.\n- **Headers.** Every response carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON-RPC 2.0 error objects. Gateway errors carry the machine-readable code as the string error.data and the request ID as error.request_id (see [errors](/guides/errors)). A JSON-RPC error can arrive with HTTP 200, from the node or for one call of a batch, so check error before reading result. The REST routes (`/operations/...`, `/healthz`, `/readyz`) answer flat JSON errors.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Operation-Id, X-Lumeus-Idempotency and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
+    "description": "Lumeus RPC: Stellar JSON-RPC 2.0 over `POST /`, with Lumeus keys, metering and limits. Sign up at https://app.lumeus.dev: Free, Starter, Growth and Business plans are self-serve, Enterprise by agreement.\n\n- **Pricing.** Testnet is free: Testnet requests cost no credits and are never billed. Each organization can make 10,000 Testnet requests and receive 1 GB of Testnet data a day across History, Token, Wallet, RPC and RWA (more on Starter, Growth and Business, unlimited on Enterprise); both reset at 00:00 UTC, and a request over either answers 429 rate_limited with Retry-After set to the seconds until then. Mainnet requests draw from the plan's monthly credits. A Mainnet call costs its method credits plus one credit per started 64 KiB of response. Each call of a batch counts as one request, and a batch that would cross the daily Testnet cap is refused whole. Plans, limits and credit weights: `GET https://api.lumeus.dev/v1/plans`.\n- **Authentication.** Send `Authorization: Bearer <key>`. Testnet: `lum_test_…`; Mainnet: `lum_live_…`. A key works only on its own network, so pick the server that matches it (the other network answers 401). Publishable `lum_pub_…` keys call read-only methods only, from an allowed browser origin. Dashboard sessions and webhook keys are not accepted.\n- **Headers.** Every response carries X-Request-Id; authenticated responses carry RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset; 429 and 503 carry Retry-After.\n- **Errors.** JSON-RPC 2.0 error objects. Gateway errors carry the machine-readable code as the string error.data and the request ID as error.request_id (see [errors](/guides/errors)). A JSON-RPC error can arrive with HTTP 200, from the node or for one call of a batch, so check error before reading result. The REST routes (`/healthz`, `/readyz`) answer flat JSON errors.\n- **CORS.** Browser calls (CORS) are allowed from https://docs.lumeus.dev (the Try it playground of this reference) and https://app.lumeus.dev only, without cookies; responses expose ETag, Link, Location, Retry-After, X-Request-Id, X-Lumeus-Idempotency, X-Lumeus-Credits and RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (errors included). Other websites cannot read responses made with a server key: use a publishable key with your own allowed origins ([browser keys](/guides/browser-keys)).",
     "license": {
       "name": "Lumeus API contract"
     }
@@ -29,10 +29,6 @@
       "description": "Stellar JSON-RPC 2.0 over `POST /`: one call or a batch of up to 20. Each method has its own page with parameters, result fields and a real response."
     },
     {
-      "name": "Results",
-      "description": "Recover the saved result of a long prepaid call without running it again. Only prepaid accounts receive operation IDs; every other account gets 404 here."
-    },
-    {
       "name": "Health",
       "description": "Liveness and readiness probes for monitoring. No authentication."
     }
@@ -51,7 +47,7 @@
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
-            "description": "Optional, and not used for deduplication: the response then carries X-Lumeus-Idempotency: ignored. To retry sendTransaction safely, resubmit the same signed envelope (the node answers DUPLICATE).",
+            "description": "Optional, and not used for deduplication: the response then carries X-Lumeus-Idempotency: ignored. To retry sendTransaction safely, look the hash up with getTransaction, then resubmit the same signed envelope.",
             "schema": {
               "type": "string",
               "minLength": 8,
@@ -175,6 +171,13 @@
                   "type": "integer"
                 }
               },
+              "X-Lumeus-Credits": {
+                "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
               "X-Lumeus-Idempotency": {
                 "description": "ignored when you sent an Idempotency-Key: RPC does not deduplicate. Resubmit the same signed envelope to retry sendTransaction safely.",
                 "schema": {
@@ -212,6 +215,13 @@
                 "description": "Seconds until the bucket is full again.",
                 "schema": {
                   "type": "integer"
+                }
+              },
+              "X-Lumeus-Credits": {
+                "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             }
@@ -256,290 +266,6 @@
             "lang": "python",
             "label": "Python",
             "source": "import json\nimport os\n\nimport requests\n\nres = requests.post(\n    \"https://rpc-testnet.lumeus.dev/\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    json={\n        \"jsonrpc\": \"2.0\",\n        \"id\": 1,\n        \"method\": \"getHealth\"\n    },\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
-          }
-        ]
-      }
-    },
-    "/operations/{id}": {
-      "get": {
-        "operationId": "getRpcOperationStatus",
-        "tags": [
-          "Results"
-        ],
-        "summary": "Get RPC operation status",
-        "description": "Returns the state of a prepaid (funded) operation: the 202 answer a prepaid account gets for a long request. It does not run the request again or charge for it. Other accounts never receive an operation ID, so for them this route answers 404. Limited to 30 requests per minute per organization. [Idempotency and recovery](/guides/idempotency).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "The operation ID from the X-Lumeus-Operation-ID header (or Location) of the original 202 response. The example ID is a placeholder and answers 404.",
-            "schema": {
-              "type": "string",
-              "example": "rpo_ue_00000000000000000000000000000000",
-              "x-default": "rpo_ue_00000000000000000000000000000000"
-            },
-            "example": "rpo_ue_00000000000000000000000000000000"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The operation and its state.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Operation"
-                },
-                "example": {
-                  "id": "rpo_ue_00000000000000000000000000000000",
-                  "state": "completed",
-                  "network": "testnet",
-                  "generation": "testnet-2025-12-18-v2",
-                  "result_url": "/operations/rpo_ue_00000000000000000000000000000000/result",
-                  "result_expires_at": "2026-10-23T09:15:04Z",
-                  "dedup_until": "2026-10-23T09:15:04Z",
-                  "max_result_transfers": 3
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-                "schema": {
-                  "type": "string",
-                  "pattern": "^req_[0-9a-f]{24}$"
-                }
-              },
-              "RateLimit-Limit": {
-                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Remaining": {
-                "description": "Whole requests left in the bucket after this one.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Reset": {
-                "description": "Seconds until the bucket is full again.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/HTTP401_2"
-          },
-          "403": {
-            "$ref": "#/components/responses/HTTP403_2"
-          },
-          "404": {
-            "$ref": "#/components/responses/HTTP404"
-          },
-          "405": {
-            "$ref": "#/components/responses/HTTP405_2"
-          },
-          "429": {
-            "$ref": "#/components/responses/HTTP429_2"
-          },
-          "503": {
-            "$ref": "#/components/responses/HTTP503_2"
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "bash",
-            "label": "cURL",
-            "source": "# Use the operation ID from the X-Lumeus-Operation-ID header of your 202 response; the placeholder answers 404.\ncurl --fail-with-body -sS 'https://rpc-testnet.lumeus.dev/operations/rpo_ue_00000000000000000000000000000000' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
-          },
-          {
-            "lang": "javascript",
-            "label": "JavaScript",
-            "source": "// Node 18+ (ES module)\n// Use the operation ID from the X-Lumeus-Operation-ID header of your 202 response; the placeholder answers 404.\nconst res = await fetch('https://rpc-testnet.lumeus.dev/operations/rpo_ue_00000000000000000000000000000000', {\n  method: 'GET',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
-          },
-          {
-            "lang": "python",
-            "label": "Python",
-            "source": "# Use the operation ID from the X-Lumeus-Operation-ID header of your 202 response; the placeholder answers 404.\nimport json\nimport os\n\nimport requests\n\nres = requests.get(\n    \"https://rpc-testnet.lumeus.dev/operations/rpo_ue_00000000000000000000000000000000\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
-          }
-        ]
-      }
-    },
-    "/operations/{id}/result": {
-      "get": {
-        "operationId": "getRpcOperationResult",
-        "tags": [
-          "Results"
-        ],
-        "summary": "Get RPC operation result",
-        "description": "Returns the saved response of a settled prepaid operation. Results are kept 24 hours, and each can be transferred three times in total, including the original response. While the operation is pending the answer is 202 with Retry-After 5; after expiry it is 410. [Idempotency and recovery](/guides/idempotency).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "The operation ID from the X-Lumeus-Operation-ID header (or Location) of the original 202 response. The example ID is a placeholder and answers 404.",
-            "schema": {
-              "type": "string",
-              "example": "rpo_ue_00000000000000000000000000000000",
-              "x-default": "rpo_ue_00000000000000000000000000000000"
-            },
-            "example": "rpo_ue_00000000000000000000000000000000"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The saved response, with its original status and body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/RPCResponse"
-                    },
-                    {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/RPCResponse"
-                      }
-                    }
-                  ]
-                },
-                "example": {
-                  "jsonrpc": "2.0",
-                  "id": 1,
-                  "result": {
-                    "status": "healthy",
-                    "latestLedger": 5331530,
-                    "latestLedgerCloseTime": "1792681237",
-                    "oldestLedger": 5244415,
-                    "oldestLedgerCloseTime": "1792245662",
-                    "ledgerRetentionWindow": 120960
-                  }
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-                "schema": {
-                  "type": "string",
-                  "pattern": "^req_[0-9a-f]{24}$"
-                }
-              },
-              "RateLimit-Limit": {
-                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Remaining": {
-                "description": "Whole requests left in the bucket after this one.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Reset": {
-                "description": "Seconds until the bucket is full again.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "Pending; retry after Retry-After (5) seconds.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Operation"
-                },
-                "example": {
-                  "id": "rpo_ue_00000000000000000000000000000000",
-                  "state": "pending_billing",
-                  "network": "testnet",
-                  "generation": "testnet-2025-12-18-v2",
-                  "result_url": "/operations/rpo_ue_00000000000000000000000000000000/result",
-                  "result_expires_at": null,
-                  "dedup_until": "2026-10-23T09:15:04Z",
-                  "max_result_transfers": 3
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-                "schema": {
-                  "type": "string",
-                  "pattern": "^req_[0-9a-f]{24}$"
-                }
-              },
-              "RateLimit-Limit": {
-                "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Remaining": {
-                "description": "Whole requests left in the bucket after this one.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "RateLimit-Reset": {
-                "description": "Seconds until the bucket is full again.",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying.",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/HTTP401_2"
-          },
-          "403": {
-            "$ref": "#/components/responses/HTTP403_2"
-          },
-          "404": {
-            "$ref": "#/components/responses/HTTP404"
-          },
-          "405": {
-            "$ref": "#/components/responses/HTTP405_3"
-          },
-          "410": {
-            "$ref": "#/components/responses/HTTP410"
-          },
-          "429": {
-            "$ref": "#/components/responses/HTTP429_2"
-          },
-          "503": {
-            "$ref": "#/components/responses/HTTP503_3"
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "bash",
-            "label": "cURL",
-            "source": "# Use the operation ID from the X-Lumeus-Operation-ID header of your 202 response; the placeholder answers 404.\ncurl --fail-with-body -sS 'https://rpc-testnet.lumeus.dev/operations/rpo_ue_00000000000000000000000000000000/result' \\\n  -H \"Authorization: Bearer $LUMEUS_API_KEY\""
-          },
-          {
-            "lang": "javascript",
-            "label": "JavaScript",
-            "source": "// Node 18+ (ES module)\n// Use the operation ID from the X-Lumeus-Operation-ID header of your 202 response; the placeholder answers 404.\nconst res = await fetch('https://rpc-testnet.lumeus.dev/operations/rpo_ue_00000000000000000000000000000000/result', {\n  method: 'GET',\n  headers: {\n    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,\n  },\n});\nconsole.log(res.status, JSON.stringify(await res.json(), null, 2));"
-          },
-          {
-            "lang": "python",
-            "label": "Python",
-            "source": "# Use the operation ID from the X-Lumeus-Operation-ID header of your 202 response; the placeholder answers 404.\nimport json\nimport os\n\nimport requests\n\nres = requests.get(\n    \"https://rpc-testnet.lumeus.dev/operations/rpo_ue_00000000000000000000000000000000/result\",\n    headers={\"Authorization\": f\"Bearer {os.environ['LUMEUS_API_KEY']}\"},\n    timeout=30,\n)\nprint(res.status_code, json.dumps(res.json(), indent=2))"
           }
         ]
       }
@@ -591,10 +317,10 @@
             }
           },
           "405": {
-            "$ref": "#/components/responses/HTTP405_4"
+            "$ref": "#/components/responses/HTTP405_2"
           },
           "503": {
-            "$ref": "#/components/responses/HTTP503_4"
+            "$ref": "#/components/responses/HTTP503_2"
           }
         },
         "x-codeSamples": [
@@ -623,7 +349,7 @@
           "Health"
         ],
         "summary": "Check RPC readiness",
-        "description": "Returns `{\"ready\":true}` when RPC is current with the network tip, else 503 with `{\"ready\":false}` and Retry-After 5. No authentication. The answer is cached for five seconds. It is not an uptime guarantee.",
+        "description": "Returns 200 with `ready` true when RPC is current with the network tip, else 503 with `ready` false and Retry-After 5. `ledger` and `lag_ledgers` say how far it is, when the check saw it. No authentication. The answer is cached for five seconds. It is not an uptime guarantee.",
         "security": [],
         "responses": {
           "200": {
@@ -649,7 +375,7 @@
             }
           },
           "503": {
-            "$ref": "#/components/responses/HTTP503_5"
+            "$ref": "#/components/responses/HTTP503_3"
           }
         },
         "x-codeSamples": [
@@ -690,7 +416,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; Activity, Assets and RPC): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. plan_upgrade_required: 402 (Mainnet Activity): the plan does not include this feature (contract-event topic search and the `/activity` feed on Free); upgrade to Starter or higher. Testnet is open to every plan. history_out_of_plan: 402 (Mainnet Activity): the requested history (since_ledger, cursor, pinned snapshot or transaction) is older than the plan's history reach; the message names the first readable ledger. Start there or upgrade. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Assets): as_of_ledger is not answered from the balance history; start a snapshot job (POST /snapshots) or retry later. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. concurrency_limited: 429 (Activity, both networks): the organization already runs its plan's parallel Activity queries (max_concurrent_queries in /v1/plans); retry after Retry-After (1) seconds, or run fewer reads at once. Not charged. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
+            "description": "Machine-readable error code. Branch on code, not on the error text, which may change. RPC carries the same codes as the string error.data of a JSON-RPC error. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; History, Token, Wallet, RPC and RWA): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /v1/billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. plan_upgrade_required: 402 (Mainnet; History and RWA): the plan does not include this feature: contract-event topic search, the `/activity` feed, and RWA exports and reports on Free, or an RWA job with more rows than the plan allows. Upgrade, or ask for less. Testnet is open to every plan. history_out_of_plan: 402 (Mainnet; History and RWA): the requested history (since_ledger, from_ledger, as_of_ledger, cursor, pinned snapshot or transaction) is older than the plan's history reach; the message names the first readable ledger. Start there or upgrade. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. asset_not_covered: 404 (RWA): the asset is in the registry, but its holders, supply and controls are not recorded. topic_search_disabled: 404: contract-event topic search is not enabled on this network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. asset_ambiguous: 409 (RWA): a code alone names no asset. Send `CODE:ISSUER` or the contract ID; `GET /v1/rwa/resolve` lists the assets that use the code. quote_expired: 409 (RWA): the quote of an export or report is older than 15 minutes. Ask for a new one. quote_mismatch: 409 (RWA): the digest is not that of the quote, or the quote is for the other route. Send quote_id and digest exactly as `POST /v1/rwa/quotes` returned them. storage_full: 409 (RWA): your files and open jobs take the space of your plan. Delete files that you have saved, or wait until they expire. generation_changed: 409: the index generation or network changed since the snapshot was taken; restart the walk without generation and snapshot_ledger. history_unavailable: 409 (Token, Wallet): as_of_ledger is not answered from the balance history; start a snapshot job (POST /v1/snapshots) or retry later. 409 (RWA): the ledger is not recorded for this asset; the message names the ledgers that are. 409 (History): the range starts before the first ledger of this list; start at the ledger that the message names, waiting does not help. stream_replaced: 409 (Streams): your workspace opened more streams than its plan allows, so this one ended: the one with the same filter as the new stream, or else the oldest (WebSocket close code 4409). Do not reconnect automatically: the newer stream goes on. cursor_expired: 410 (Streams): the cursor is older than what the stream keeps. Read the missed events from the History API, which takes the same cursor, then connect again. precondition_failed: 412 (Webhooks): the subscription version changed; fetch the current ETag. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. precondition_required: 428 (Webhooks): If-Match with the subscription ETag is required. rate_limited: 429: a rate or credit-cap limit was reached, or (History, Token, Wallet, RPC and RWA on Testnet) the daily Testnet request cap or data cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC` or `daily Testnet data cap of 1000 MB reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. concurrency_limited: 429 (History and RWA, both networks): the organization already runs as many History queries (max_concurrent_queries in /v1/plans) or RWA requests as its plan allows, or has 5 RWA exports and reports waiting or running; retry after Retry-After seconds, or run fewer at once. Not charged. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. not_implemented: 501: the feature is not enabled on this host. busy: 503: reads are saturated (the queue wait expired or the database refused another query or ran short of memory). Retry the same request after Retry-After (2) seconds. query_timeout: 503: the read ran out of time. Do not retry unchanged right away: narrow the ledger range (since_ledger/until_ledger) or lower limit; Retry-After is 30. index_not_ready: 503: the index or snapshot is not ready yet or is rebuilding; retry after Retry-After seconds. topic_coverage: 503: the effective range is outside the contract-event topic index coverage (the message states it); pass a range inside it or retry after Retry-After (60) seconds. range_not_covered: 503 (History): this list does not have the newest ledgers of the range yet. Retry after Retry-After (60) seconds. data_stale: 503 (RWA): our newest data is more than one hour old, so questions about now are not answered. Ask about a past ledger, or retry after Retry-After seconds. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds.",
             "enum": [
               "invalid_request",
               "unauthorized",
@@ -700,11 +426,18 @@
               "history_out_of_plan",
               "forbidden",
               "not_found",
+              "asset_not_covered",
               "topic_search_disabled",
               "method_not_allowed",
               "conflict",
+              "asset_ambiguous",
+              "quote_expired",
+              "quote_mismatch",
+              "storage_full",
               "generation_changed",
               "history_unavailable",
+              "stream_replaced",
+              "cursor_expired",
               "precondition_failed",
               "response_too_large",
               "precondition_required",
@@ -716,6 +449,8 @@
               "query_timeout",
               "index_not_ready",
               "topic_coverage",
+              "range_not_covered",
+              "data_stale",
               "unavailable"
             ]
           },
@@ -733,64 +468,18 @@
         "properties": {
           "ready": {
             "type": "boolean"
+          },
+          "ledger": {
+            "type": "integer",
+            "description": "The newest ledger that this product has. Absent when the check did not reach it."
+          },
+          "lag_ledgers": {
+            "type": "integer",
+            "description": "Ledgers behind the network tip; below 0 when the product saw a ledger first. Absent when it is not known, and always for RPC."
           }
         },
         "required": [
           "ready"
-        ]
-      },
-      "Operation": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string",
-            "description": "Lifecycle state; completed means the result has settled, not necessarily a successful transaction."
-          },
-          "network": {
-            "type": "string",
-            "enum": [
-              "mainnet",
-              "testnet"
-            ]
-          },
-          "generation": {
-            "type": "string"
-          },
-          "result_url": {
-            "type": "string",
-            "description": "Relative URL on this product host."
-          },
-          "result_expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "dedup_until": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "error_code": {
-            "type": "string"
-          },
-          "max_result_transfers": {
-            "type": "integer",
-            "description": "Three total transfers including the initial response.",
-            "enum": [
-              3
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "state",
-          "network",
-          "generation",
-          "result_url",
-          "max_result_transfers"
         ]
       },
       "getHealth": {
@@ -902,7 +591,7 @@
           "method"
         ],
         "title": "getLatestLedger",
-        "description": "Returns the latest ledger the node has closed: sequence, hash, close time, protocol version, and its header and metadata XDR. 1 credit plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth."
+        "description": "Returns the latest ledger the node has closed: sequence, hash, close time, protocol version, and its header and metadata XDR. On Mainnet the answer is 1 to 3 MB, about 20 to 50 credits; for the ledger number alone call getHealth. 1 credit plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth."
       },
       "getVersionInfo": {
         "type": "object",
@@ -1005,7 +694,7 @@
               "hash": {
                 "type": "string",
                 "pattern": "^[0-9a-fA-F]{64}$",
-                "description": "64-character hexadecimal transaction hash. RPC keeps about 7 days: an older (or unknown) hash answers status NOT_FOUND. The prefilled example was a recent Testnet transaction when these docs were built; if Try it answers NOT_FOUND, take a txHash from getTransactions with a recent startLedger. For older transactions use the Activity API (`GET /transactions/{hash}`)."
+                "description": "64-character hexadecimal transaction hash. RPC keeps about 7 days: an older (or unknown) hash answers status NOT_FOUND. The prefilled example was a recent Testnet transaction when these docs were built; if Try it answers NOT_FOUND, take a txHash from getTransactions with a recent startLedger. For older transactions use the History API (`GET /v1/history/transactions/{hash}`)."
               },
               "xdrFormat": {
                 "type": "string",
@@ -1116,7 +805,7 @@
             "properties": {
               "startLedger": {
                 "type": "integer",
-                "description": "First ledger to read. It must be inside the retention window, getHealth oldestLedger to latestLedger (about 7 days); an older value answers -32600 `startLedger must be within the ledger range`. In code, compute it from getHealth or getLatestLedger (for example latestLedger - 100), as the samples on the method pages do. The prefilled example was a recent Testnet ledger when these docs were built; if Try it answers that error, call getHealth and use its latestLedger - 100. Required unless pagination.cursor is set; do not send both.",
+                "description": "First ledger to read. Any ledger from 2 to getHealth latestLedger; a later value answers -32600. In code, compute it from getHealth (for example latestLedger - 100), as the samples on the method pages do. Required unless pagination.cursor is set; do not send both.",
                 "minimum": 1
               },
               "pagination": {
@@ -1129,13 +818,13 @@
                   },
                   "limit": {
                     "type": "integer",
-                    "description": "Items per page, 1 to 200.",
+                    "description": "Items per page, 1 to 20.",
                     "minimum": 1,
-                    "maximum": 200
+                    "maximum": 20
                   }
                 },
                 "additionalProperties": false,
-                "description": "Testnet: limit 1 to 200, default 50. Mainnet: limit 1 to 20, default 10 (with xdrFormat json: 1 to 5, default 5), because one Mainnet ledger with metadata is about 1 to 2.3 MB and pages must fit the 64 MiB response ceiling; the gateway forwards its default explicitly."
+                "description": "Testnet: limit 1 to 20, default 10. Mainnet: limit 1 to 10, default 10. With xdrFormat json on both: 1 to 5, default 5. Ledgers are large, so the page is small: a Mainnet ledger with metadata is mostly 1 to 3 MB, at times 5 MB. A batch may ask for as many ledgers in all as one page (20 on Testnet, 10 on Mainnet); a ledger as JSON counts as two."
               },
               "xdrFormat": {
                 "type": "string",
@@ -1194,7 +883,7 @@
           "params"
         ],
         "title": "getLedgers",
-        "description": "Returns a page of ledgers with their header and metadata XDR, starting at startLedger or a cursor. 2 credits plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth. startLedger 0 next to a cursor, endLedger 0 and pagination.limit 0 mean \"not set\", as on stellar-rpc."
+        "description": "Returns a page of ledgers with their header and metadata XDR, starting at startLedger or a cursor. On Mainnet each ledger is 1 to 3 MB, about 20 to 50 credits. 2 credits plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth. startLedger 0 next to a cursor, endLedger 0 and pagination.limit 0 mean \"not set\", as on stellar-rpc."
       },
       "getTransactions": {
         "type": "object",
@@ -1222,7 +911,7 @@
             "properties": {
               "startLedger": {
                 "type": "integer",
-                "description": "First ledger to read. It must be inside the retention window, getHealth oldestLedger to latestLedger (about 7 days); an older value answers -32600 `startLedger must be within the ledger range`. In code, compute it from getHealth or getLatestLedger (for example latestLedger - 100), as the samples on the method pages do. The prefilled example was a recent Testnet ledger when these docs were built; if Try it answers that error, call getHealth and use its latestLedger - 100. Required unless pagination.cursor is set; do not send both.",
+                "description": "First ledger to read. It must be inside the retention window, getHealth oldestLedger to latestLedger (about 7 days); an older value answers -32600 `startLedger must be within the ledger range`. In code, compute it from getHealth (for example latestLedger - 100), as the samples on the method pages do. The prefilled example was a recent Testnet ledger when these docs were built; if Try it answers that error, call getHealth and use its latestLedger - 100. Required unless pagination.cursor is set; do not send both.",
                 "minimum": 1
               },
               "pagination": {
@@ -1300,7 +989,7 @@
           "params"
         ],
         "title": "getTransactions",
-        "description": "Returns a page of transactions in ledger order, starting at startLedger or a cursor, each with its status and XDR. 2 credits plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth. startLedger 0 next to a cursor, endLedger 0 and pagination.limit 0 mean \"not set\", as on stellar-rpc."
+        "description": "Returns a page of transactions in ledger order, starting at startLedger or a cursor, each with its status and XDR. A page can be shorter than the limit, or empty, before the end: go on with the cursor until its ledger reaches latestLedger. 2 credits plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth. startLedger 0 next to a cursor, endLedger 0 and pagination.limit 0 mean \"not set\", as on stellar-rpc."
       },
       "getEvents": {
         "type": "object",
@@ -1328,7 +1017,7 @@
             "properties": {
               "startLedger": {
                 "type": "integer",
-                "description": "First ledger to read. It must be inside the retention window, getHealth oldestLedger to latestLedger (about 7 days); an older value answers -32600 `startLedger must be within the ledger range`. In code, compute it from getHealth or getLatestLedger (for example latestLedger - 100), as the samples on the method pages do. The prefilled example was a recent Testnet ledger when these docs were built; if Try it answers that error, call getHealth and use its latestLedger - 100. Required unless pagination.cursor is set; do not send both.",
+                "description": "First ledger to read. It must be inside the retention window, getHealth oldestLedger to latestLedger (about 7 days); an older value answers -32600 `startLedger must be within the ledger range`. In code, compute it from getHealth (for example latestLedger - 100), as the samples on the method pages do. The prefilled example was a recent Testnet ledger when these docs were built; if Try it answers that error, call getHealth and use its latestLedger - 100. Required unless pagination.cursor is set; do not send both.",
                 "minimum": 1
               },
               "endLedger": {
@@ -1360,7 +1049,7 @@
                   "properties": {
                     "type": {
                       "type": "string",
-                      "description": "contract or system. Omit to match both.",
+                      "description": "contract, system, or both joined by a comma. Omit to match both.",
                       "enum": [
                         "system",
                         "contract"
@@ -1486,7 +1175,9 @@
                 "properties": {
                   "instructionLeeway": {
                     "type": "integer",
-                    "description": "Extra CPU instructions to add to the estimate."
+                    "description": "Extra CPU instructions to add to the estimate.",
+                    "format": "int64",
+                    "minimum": 0
                   }
                 },
                 "additionalProperties": false
@@ -1502,7 +1193,7 @@
               },
               "useUpgradedAuth": {
                 "type": "boolean",
-                "description": "Sent by @stellar/stellar-sdk 17 and later (default true). Accepted and forwarded unchanged; stellar-rpc 29 ignores it."
+                "description": "Sent by @stellar/stellar-sdk 17 and later (default true). true records authorization entries in the newer address format (AddressV2); false or omitted keeps the older one."
               },
               "xdrFormat": {
                 "type": "string",
@@ -1579,7 +1270,7 @@
           "params"
         ],
         "title": "sendTransaction",
-        "description": "Submits a signed transaction to the network and returns at once with its hash and status; poll getTransaction for the outcome. 2 credits plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth."
+        "description": "Submits a signed transaction to the network and returns at once with its hash and status; poll getTransaction for the outcome. The status ERROR costs the normal price, TRY_AGAIN_LATER costs nothing. 2 credits plus one per started 64 KiB of response. Named params only (positional arrays are rejected). A params member set to null (as Python stellar-sdk sends for unset options) is treated as omitted at any depth."
       },
       "Request": {
         "oneOf": [
@@ -1626,7 +1317,7 @@
         "properties": {
           "code": {
             "type": "integer",
-            "description": "JSON-RPC code. Gateway errors: -32700 parse error, -32600 invalid request (also a body over 1 MiB), -32601 unsupported method, -32602 invalid params, -32000 policy or availability (401, 402, 403, 413 response too large, 429, 503). Errors from the Stellar node keep its own code."
+            "description": "JSON-RPC code. Gateway errors: -32700 parse error, -32600 invalid request (also a body over 1 MiB), -32601 unsupported method, -32602 invalid params, -32000 policy or availability (401, 402, 403, 413 response too large, 429, 503). Errors from the Stellar node keep its own code; -32004 means that it is too busy to simulate: try again after a few seconds."
           },
           "message": {
             "type": "string",
@@ -1634,7 +1325,7 @@
           },
           "data": {
             "type": "string",
-            "description": "Gateway errors: the machine-readable code as a plain string, so that every Stellar SDK can parse it. The values are the shared error codes plus submission_outcome_unknown. Errors from the Stellar node keep the node's own data, if any. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; Activity, Assets and RPC): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. rate_limited: 429: a rate or credit-cap limit was reached, or (Activity, Assets and RPC on Testnet) the daily Testnet request cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds. submission_outcome_unknown: 503 (RPC sendTransaction only): the transaction reached the node but its answer was lost; poll getTransaction with error.transaction_hash before building a new transaction. Resubmitting the same signed envelope is safe (the node answers DUPLICATE)."
+            "description": "Gateway errors: the machine-readable code as a plain string, so that every Stellar SDK can parse it. The values are the shared error codes plus submission_outcome_unknown. Errors from the Stellar node keep the node's own data, if any. invalid_request: 400: invalid input, including a malformed Idempotency-Key or an unknown or repeated query parameter (Webhooks also uses it for an oversized request body, 413). Fix the request; do not retry unchanged. unauthorized: 401: missing, revoked, invalid or wrong-network credential. payment_required: 402 (Mainnet): the plan's monthly credits are used up (every plan except Enterprise); upgrade or wait for the next period. card_required: 402 (Mainnet, Free plan; History, Token, Wallet, RPC and RWA): the workspace has not verified a card. Save one on the [Billing page](https://app.lumeus.dev/billing) or with `POST /v1/billing/card`: Stripe keeps it and it is never charged, and one card verifies one workspace. A paid plan needs no separate check. Testnet needs no card. forbidden: 403: the key or account policy does not allow this action. not_found: 404 (Webhooks also 410): the resource does not exist in this organization and network. method_not_allowed: 405: the route does not accept this method. conflict: 409: conflicting request identity, idempotency key, funding or recovery state. response_too_large: 413: the result exceeds the response budget; lower limit or narrow the request. rate_limited: 429: a rate or credit-cap limit was reached, or (History, Token, Wallet, RPC and RWA on Testnet) the daily Testnet request cap or data cap (message `daily Testnet request cap of 10000 reached; resets at 00:00 UTC` or `daily Testnet data cap of 1000 MB reached; resets at 00:00 UTC`, Retry-After until 00:00 UTC). Wait Retry-After seconds (a refused request consumes nothing). A Retry-After greater than 60 means the daily Testnet cap: wait until 00:00 UTC or switch to Mainnet. RPC carries it as the string error.data. internal_error: 500 or another unexpected 5xx; quote request_id when contacting support. unavailable: 503: another temporary failure (billing, rate limiter, queue); retry after Retry-After seconds. submission_outcome_unknown: 503, or inside HTTP 200 for one call of a batch (RPC sendTransaction only): the transaction may have reached the node but its answer was lost; poll getTransaction with error.transaction_hash before building a new transaction. Resubmitting the same signed envelope cannot apply it twice."
           },
           "request_id": {
             "type": "string",
@@ -1642,7 +1333,7 @@
           },
           "transaction_hash": {
             "type": "string",
-            "description": "submission_outcome_unknown only: the hash of the submitted transaction. Poll getTransaction with it."
+            "description": "submission_outcome_unknown only, for a single call and for a call of a batch: the hash of the submitted transaction. Poll getTransaction with it."
           }
         },
         "required": [
@@ -1673,7 +1364,7 @@
           "result": {
             "type": "object",
             "additionalProperties": true,
-            "description": "The method result, as returned by stellar-rpc 29. Its fields depend on the method: see the method pages (for example [getHealth](/api/rpc/getHealth) or [getEvents](/api/rpc/getEvents)) or the components named after the method with a Result suffix (getHealthResult, getEventsResult, ...)."
+            "description": "The method result, as returned by stellar-rpc 30. Its fields depend on the method: see the method pages (for example [getHealth](/api/rpc/getHealth) or [getEvents](/api/rpc/getEvents)) or the components named after the method with a Result suffix (getHealthResult, getEventsResult, ...)."
           },
           "error": {
             "$ref": "#/components/schemas/RPCError"
@@ -1707,7 +1398,7 @@
             }
           }
         ],
-        "description": "A JSON-RPC 2.0 response: result on success, error otherwise. A JSON-RPC error can arrive with HTTP 200 (for example from the node, or for one child of a batch). Gateway errors carry the code string in error.data and the request ID in error.request_id; they echo your id when the body is a parseable single request and use a null id when it cannot be determined. Preserve integer IDs exactly; avoid unsafe JavaScript numeric IDs. The gateway never answers 502 or 504."
+        "description": "A JSON-RPC 2.0 response: result on success, error otherwise. A JSON-RPC error can arrive with HTTP 200 (for example from the node, or for one child of a batch). Gateway errors carry the code string in error.data and the request ID in error.request_id; they echo your id when the body is a parseable single request and use a null id when it cannot be determined. Preserve integer IDs exactly; avoid unsafe JavaScript numeric IDs. RPC itself never answers 502 or 504; the network in front of it can, without a JSON-RPC body."
       },
       "getHealthResult": {
         "type": "object",
@@ -2086,14 +1777,14 @@
                 },
                 "headerXdr": {
                   "type": "string",
-                  "description": "LedgerHeader. Base64 XDR (with xdrFormat json, the matching Json field instead)."
+                  "description": "LedgerHeaderHistoryEntry: the ledger hash and the LedgerHeader. Base64 XDR; an empty string with xdrFormat json."
                 },
                 "headerJson": {
-                  "description": "LedgerHeader. Decoded JSON; only with xdrFormat json."
+                  "description": "LedgerHeaderHistoryEntry. Decoded JSON; only with xdrFormat json."
                 },
                 "metadataXdr": {
                   "type": "string",
-                  "description": "LedgerCloseMeta. Base64 XDR (with xdrFormat json, the matching Json field instead)."
+                  "description": "LedgerCloseMeta. Base64 XDR; an empty string with xdrFormat json."
                 },
                 "metadataJson": {
                   "description": "LedgerCloseMeta. Decoded JSON; only with xdrFormat json."
@@ -2102,7 +1793,9 @@
               "required": [
                 "hash",
                 "sequence",
-                "ledgerCloseTime"
+                "ledgerCloseTime",
+                "headerXdr",
+                "metadataXdr"
               ]
             },
             "description": "The ledgers of this page, in ascending order."
@@ -2736,7 +2429,7 @@
         "properties": {
           "status": {
             "type": "string",
-            "description": "PENDING (accepted; poll getTransaction), DUPLICATE (already submitted), TRY_AGAIN_LATER (not accepted now; resubmit later) or ERROR (rejected; see errorResultXdr).",
+            "description": "PENDING (accepted; poll getTransaction), DUPLICATE (already submitted), TRY_AGAIN_LATER (not accepted now; resubmit later) or ERROR (rejected; see errorResultXdr). An envelope that you send a second time can answer ERROR although the first one is on the ledger: ask getTransaction before you build a new one.",
             "enum": [
               "PENDING",
               "DUPLICATE",
@@ -2843,6 +2536,13 @@
               "type": "string",
               "pattern": "^req_[0-9a-f]{24}$"
             }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         }
       },
@@ -2872,11 +2572,18 @@
               "type": "string",
               "pattern": "^req_[0-9a-f]{24}$"
             }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         }
       },
       "HTTP402": {
-        "description": "Mainnet only: the plan's monthly credits are used up (-32000, error.data payment_required). Every plan except Enterprise stops at its credits; upgrade or wait for the next period. Testnet calls cost no credits.",
+        "description": "Mainnet only: the plan's monthly credits are used up, or fewer are left than the call sets aside, in which case the message names both numbers and a smaller pagination.limit needs less (-32000, error.data payment_required). Every plan except Enterprise stops at its credits; upgrade or wait for the next period. Testnet calls cost no credits.",
         "content": {
           "application/json": {
             "schema": {
@@ -2918,6 +2625,13 @@
             "schema": {
               "type": "string",
               "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         }
@@ -2965,6 +2679,13 @@
             "schema": {
               "type": "string",
               "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         }
@@ -3036,6 +2757,13 @@
             "schema": {
               "type": "string",
               "pattern": "^req_[0-9a-f]{24}$"
+            }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         }
@@ -3121,11 +2849,18 @@
             "schema": {
               "type": "integer"
             }
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         }
       },
       "HTTP503": {
-        "description": "error.data unavailable (node failure or invalid node answer, billing or rate limiter unavailable; not charged; wait Retry-After seconds) or submission_outcome_unknown (sendTransaction reached the node but its answer was lost: poll getTransaction with error.transaction_hash; resubmitting the same signed envelope is safe).",
+        "description": "error.data unavailable (node failure or invalid node answer, billing or rate limiter unavailable; not charged; wait Retry-After seconds; the message says when a transaction was not sent) or submission_outcome_unknown (sendTransaction may have reached the node but its answer was lost: poll getTransaction with error.transaction_hash; resubmitting the same signed envelope is safe).",
         "content": {
           "application/json": {
             "schema": {
@@ -3175,267 +2910,17 @@
             "schema": {
               "type": "integer"
             }
-          }
-        }
-      },
-      "HTTP401_2": {
-        "description": "Missing, invalid, revoked or expired key, or a key for the other network (code unauthorized). Keys work only on the network they were created for.",
-        "content": {
-          "application/json": {
+          },
+          "X-Lumeus-Credits": {
+            "description": "The credits this answer was charged; 0 when it was free, as almost every error and all of Testnet. Missing only when nobody knows whether the charge was made: then count the most that the request can cost.",
             "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "unauthorized",
-              "error": "valid API key required",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          }
-        }
-      },
-      "HTTP403_2": {
-        "description": "This key or account cannot call this route (code forbidden): for example a read-only key on a workspace route, or a publishable key on a route or from an origin it does not allow.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "forbidden",
-              "error": "publishable keys cannot read RPC operations",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          }
-        }
-      },
-      "HTTP404": {
-        "description": "No such operation on this network (code not_found). Accounts without prepaid access never receive an operation ID.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "not_found",
-              "error": "RPC operation not found",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
+              "type": "integer",
+              "minimum": 0
             }
           }
         }
       },
       "HTTP405_2": {
-        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "method_not_allowed",
-              "error": "method POST is not allowed on /operations/rpo_ue_00000000000000000000000000000000; allowed: GET, HEAD",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          }
-        }
-      },
-      "HTTP429_2": {
-        "description": "The rate limit of this route was reached (code rate_limited). Wait Retry-After seconds. This route does not count toward the daily Testnet request cap, so its Retry-After is never the time until 00:00 UTC.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "rate_limited",
-              "error": "RPC recovery rate limit exceeded",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          },
-          "RateLimit-Limit": {
-            "description": "Requests per minute of the bucket that answered: the plan rate, the dashboard session floor of 120, or a publishable key's per-IP rate.",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          "RateLimit-Remaining": {
-            "description": "Whole requests left in the bucket after this one.",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          "RateLimit-Reset": {
-            "description": "Seconds until the bucket is full again.",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          "Retry-After": {
-            "description": "Seconds to wait before retrying.",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        }
-      },
-      "HTTP503_2": {
-        "description": "Recovery is temporarily unavailable (code unavailable). Retry after Retry-After (5) seconds.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "unavailable",
-              "error": "RPC recovery unavailable",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          },
-          "Retry-After": {
-            "description": "Seconds to wait before retrying.",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        }
-      },
-      "HTTP405_3": {
-        "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "method_not_allowed",
-              "error": "method POST is not allowed on /operations/rpo_ue_00000000000000000000000000000000/result; allowed: GET, HEAD",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          }
-        }
-      },
-      "HTTP410": {
-        "description": "The result expired or was deleted.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Operation"
-            },
-            "example": {
-              "id": "rpo_ue_00000000000000000000000000000000",
-              "state": "expired",
-              "network": "testnet",
-              "generation": "testnet-2025-12-18-v2",
-              "result_url": "/operations/rpo_ue_00000000000000000000000000000000/result",
-              "result_expires_at": "2026-10-23T09:15:04Z",
-              "dedup_until": "2026-10-23T09:15:04Z",
-              "max_result_transfers": 3
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          }
-        }
-      },
-      "HTTP503_3": {
-        "description": "Recovery is temporarily unavailable (code unavailable). Retry after Retry-After (5) seconds.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "code": "unavailable",
-              "error": "RPC result unavailable",
-              "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
-            }
-          }
-        },
-        "headers": {
-          "X-Request-Id": {
-            "description": "Identifier of this request: req_ followed by 24 hex characters. Error bodies repeat it as request_id. Quote it when contacting support.",
-            "schema": {
-              "type": "string",
-              "pattern": "^req_[0-9a-f]{24}$"
-            }
-          },
-          "Retry-After": {
-            "description": "Seconds to wait before retrying.",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        }
-      },
-      "HTTP405_4": {
         "description": "This path does not accept the HTTP method you sent (code method_not_allowed). The Allow header lists the methods it accepts.",
         "content": {
           "application/json": {
@@ -3459,7 +2944,7 @@
           }
         }
       },
-      "HTTP503_4": {
+      "HTTP503_2": {
         "description": "The billing database is unavailable (error.data unavailable).",
         "content": {
           "application/json": {
@@ -3488,7 +2973,7 @@
           }
         }
       },
-      "HTTP503_5": {
+      "HTTP503_3": {
         "description": "Not ready, or catching up with the network.",
         "content": {
           "application/json": {

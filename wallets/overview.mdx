@@ -1,0 +1,302 @@
+---
+title: Wallet API
+sidebarTitle: Overview
+description: Balances, open offers, reserve and signers of any Stellar address.
+---
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+The Wallet API answers "what does this address hold, what can it spend, and who
+can sign for it?". It works for every Stellar address: you register nothing, and
+you never need a private key. Use it for a wallet screen, a check before a
+payment, or a sign-in that finds a user's accounts.
+
+It shows the state now. For past payments use the
+[History API](/history/accounts), and for a push when a balance changes use
+[Webhooks](/webhooks/balance-events).
+
+<TestnetSetup />
+
+## Your first request
+
+List the balances of an address:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body "$API_URL/v1/wallets/$ACCOUNT/balances" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+```js JavaScript
+const res = await fetch(
+  `${process.env.API_URL}/v1/wallets/${process.env.ACCOUNT}/balances`,
+  { headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` } },
+);
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const page = await res.json();
+for (const r of page._embedded.records) console.log(r.asset, r.balance);
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['API_URL']}/v1/wallets/{os.environ['ACCOUNT']}/balances",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+for r in res.json()["_embedded"]["records"]:
+    print(r["asset"], r["balance"])
+```
+
+</CodeGroup>
+
+Trimmed live response (Testnet):
+
+```json
+{
+  "_embedded": {
+    "records": [
+      {
+        "asset": "native", "kind": "native", "code": "XLM",
+        "balance": "7063547982.5299856", "balance_raw": "70635479825299856",
+        "spendable": "7063547981.5299856",
+        "source": "ledger_entry", "verified": true, "archived": false
+      }
+    ]
+  },
+  "account": {
+    "id": "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR",
+    "balance": "7063547982.5299856", "spendable": "7063547981.5299856",
+    "minimum_balance": "1.0000000", "subentries": 0
+  },
+  "completeness": {
+    "complete": true, "verified": 1, "unverified": 0, "unverified_contracts": [],
+    "note": "every holding is read from protocol ledger entries or recognized SEP-41 storage"
+  },
+  "read_view": {
+    "network": "testnet", "as_of_ledger": 5331463,
+    "as_of_closed_at": "2026-10-22T14:55:02Z", "bootstrap_ledger": 5253887
+  }
+}
+```
+
+`completeness` says whether every balance is verified, and `read_view` says which
+ledger the answer describes. See [accuracy](/tokens/accuracy).
+
+## Addresses
+
+- `G...` is an account: it is held by a key and exists once someone funds it.
+- `C...` is a smart contract, which can hold tokens too.
+- `M...` (muxed) is an account plus a number, which exchanges use to tell their
+  customers apart. The answer is for the `G...` account behind it, and
+  `muxed_input` repeats what you sent.
+- `W...` (a muxed contract) is the same for a contract. The answer is for the
+  `C...` contract behind it.
+
+## Wallet profile
+
+The profile is the account itself: its XLM, the reserve and who can sign.
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body "$API_URL/v1/wallets/$ACCOUNT" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+```js JavaScript
+const res = await fetch(`${process.env.API_URL}/v1/wallets/${process.env.ACCOUNT}`, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
+});
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const wallet = await res.json();
+console.log(wallet.exists, wallet.spendable, 'XLM can be sent');
+// signers is null while they are not known: that is not an empty list.
+for (const s of wallet.signers ?? []) console.log(s.key, s.weight);
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['API_URL']}/v1/wallets/{os.environ['ACCOUNT']}",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+wallet = res.json()
+print(wallet["exists"], wallet["spendable"], "XLM can be sent")
+# signers is None while they are not known: that is not an empty list.
+for s in wallet["signers"] or []:
+    print(s["key"], s["weight"])
+```
+
+</CodeGroup>
+
+An example with two signers. The addresses and values are made up, to show every
+field:
+
+```json
+{
+  "address": "GDETB7TYQWZ6NUIKLVYQGUVSIKOBMZRQBTXVKHTFOLEY5UQNDPKDOGEW",
+  "kind": "account",
+  "exists": true,
+  "balance": "12.5000000",
+  "spendable": "7.5000000",
+  "minimum_balance": "4.0000000",
+  "base_reserve": "0.5000000",
+  "buying_liabilities": "0.0000000",
+  "selling_liabilities": "1.0000000",
+  "subentries": 6,
+  "sponsoring": 0,
+  "sponsored": 0,
+  "sequence": "144373126631784461",
+  "flags": [],
+  "home_domain": "example.com",
+  "master_weight": 1,
+  "thresholds": {"low": 1, "medium": 2, "high": 2},
+  "signers": [
+    {"key": "GCRIX3FX675IZFDK2HZJU6RXHIPHST7MKV3F5527H45IF4NKFAY3RRDB", "type": "ed25519_public_key", "weight": 1, "sponsor": null},
+    {"key": "GDETB7TYQWZ6NUIKLVYQGUVSIKOBMZRQBTXVKHTFOLEY5UQNDPKDOGEW", "type": "ed25519_public_key", "weight": 1, "sponsor": null}
+  ],
+  "last_modified_ledger": 5330921,
+  "read_view": {
+    "network": "testnet", "as_of_ledger": 5331463,
+    "as_of_closed_at": "2026-10-22T14:55:02Z", "bootstrap_ledger": 5253887
+  },
+  "_links": {
+    "self": {"href": "/v1/wallets/GDETB7TYQWZ6NUIKLVYQGUVSIKOBMZRQBTXVKHTFOLEY5UQNDPKDOGEW"},
+    "balances": {"href": "/v1/wallets/GDETB7TYQWZ6NUIKLVYQGUVSIKOBMZRQBTXVKHTFOLEY5UQNDPKDOGEW/balances"},
+    "history": {"href": "/v1/history/accounts/GDETB7TYQWZ6NUIKLVYQGUVSIKOBMZRQBTXVKHTFOLEY5UQNDPKDOGEW"}
+  }
+}
+```
+
+### Why not all XLM can be spent
+
+Every account must keep some XLM, called the **reserve**. It pays for the space
+the account takes on the ledger. The account cannot send it, but gets it back
+when it removes what the reserve is for. Two things lower the spendable amount:
+
+- **`minimum_balance`**, the reserve: `(2 + subentries + sponsoring - sponsored) * base_reserve`.
+  A subentry is something the account has added: a trustline (the opt-in to hold
+  one token), an open offer, an extra signer or a data entry. With
+  `sponsoring` the account pays the reserve for others, with `sponsored` others
+  pay for it.
+- **`selling_liabilities`**, the XLM promised in open sell offers.
+
+`spendable` is `balance - minimum_balance - selling_liabilities`, never below 0.
+In the example: 12.5 - 4 - 1 = 7.5 XLM. The transaction fee also comes out of
+`spendable`, so leave a little for it. Show `spendable`, not `balance`, next to a
+Send button.
+
+### Who can sign
+
+A **signer** is a key that may approve transactions of the account. Each has a
+**weight**, and each kind of operation has a **threshold**: the weights of the keys
+that signed must add up to at least that number.
+
+| Field | Meaning |
+| --- | --- |
+| `master_weight` | Weight of the account's own key, the one behind the `G...` address. `0` means that this key can no longer sign |
+| `thresholds.medium` | Needed for payments and most other operations |
+| `thresholds.high` | Needed to change signers or thresholds, or to close the account |
+| `thresholds.low` | Needed for small operations, such as claiming a claimable balance |
+| `signers` | Every signer, the account's own key included, also at weight `0` |
+
+In the example a payment needs 2, and each key has 1, so both must sign. A new
+account has one signer of weight 1 and thresholds of 0, so its own key can do
+everything.
+
+`type` of a signer is `ed25519_public_key` (a normal key), `preauth_tx` (one
+transaction approved in advance), `sha256_hash` (whoever shows the secret behind
+a hash) or `ed25519_signed_payload`. `sponsor` is the account that pays the
+reserve of this signer, or `null`.
+
+### Other fields
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `account` for `G...`, `contract` for `C...` |
+| `exists` | `false` when nobody has funded the address yet, or the account was closed. `null` for a contract |
+| `flags` | Rules the account sets for tokens it issues: `auth_required`, `auth_revocable`, `auth_immutable`, `auth_clawback_enabled`. Empty for most accounts |
+| `home_domain` | The domain the account names as its own. Anyone can write any domain here, so it proves nothing alone. `null` when unset |
+| `sequence` | Number of the account's last transaction, as a string |
+| `buying_liabilities` | XLM that open offers could bring in |
+| `last_modified_ledger` | Ledger that last changed the account |
+| `_links.history` | Its past payments, in the [History API](/history/accounts) |
+
+### When a field is null
+
+- **The account does not exist:** the answer is `200` with `exists: false`, a
+  `balance` and `spendable` of `0.0000000`, and `null` in the other account
+  fields except `base_reserve`. A first payment to such an address must create the account.
+- **A contract:** it has no account entry, so `exists`, `balance` and all account
+  fields except `base_reserve` are `null`. Read what it holds from
+  [balances](/wallets/balances).
+- **`signers`, `thresholds` and `master_weight` are `null` on an account that
+  exists:** they are not known yet. Never read this as "no signers".
+
+## Find the accounts of a signer
+
+A user who connects a key may control several accounts. This lists every account
+the key can sign for, sorted by address: accounts that name it as a signer, and
+its own account while its master key has weight.
+
+```bash
+curl --fail-with-body --get "$API_URL/v1/wallets" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "signer=$ACCOUNT"
+```
+
+Each record in `_embedded.records` has `address`, `weight` (of this key on that
+account), `paging_token` and a link to the wallet profile. The page repeats
+`signer` and says its `signer_type`. `signer` takes a `G...`, `T...`, `X...` or
+`P...` key and is required; `limit` and `cursor` work as on every list. A weight
+alone does not say what the key may do: compare it with the account's
+`thresholds`. While signers are not complete for every account, the route answers
+`503 index_not_ready`.
+
+## Endpoints and credits
+
+Credits apply on Mainnet. Testnet requests cost 0 credits and count toward the
+[daily Testnet cap](/guides/limits#testnet-is-free).
+
+| Route | Returns | Credits |
+| --- | --- | --- |
+| `GET /v1/wallets/{address}` | The wallet profile | 5 |
+| `GET /v1/wallets?signer=` | Accounts a key can sign for | 5 per 100 rows |
+| `GET /v1/wallets/resolve?name=` | The address behind a [federation name](/wallets/names) | 5 |
+| `GET /v1/wallets/{address}/balances` | Every [balance](/wallets/balances) | 5 per 100 rows |
+| `GET /v1/wallets/{address}/claimable-balances` | Funds [waiting to be claimed](/wallets/account-state#claimable-balances) | 5 per 100 rows |
+| `GET /v1/wallets/{address}/offers` | [Open offers](/wallets/account-state#offers) on the exchange built into Stellar | 5 per 100 rows |
+| `GET /v1/wallets/{address}/allowances` | [Allowances](/wallets/account-state#allowances): who may spend a token for whom | 5 per 100 rows |
+| Balances with `as_of_ledger` | [Balances at a past ledger](/tokens/snapshots), Testnet only | 25 per 100 rows |
+
+The base URL is `https://api-testnet.lumeus.dev` with a `lum_test_...` key, and
+`https://api.lumeus.dev` with a `lum_live_...` key.
+[Publishable keys](/guides/browser-keys) may call every route here except
+`?signer=`, `resolve` and reads with `as_of_ledger`.
+
+## Errors
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| `400` | `invalid_request` | The address or signer is not valid, or a query parameter is unknown, repeated, empty or badly encoded. The profile takes no parameters |
+| `401` | `unauthorized` | Check the key and that it matches the host's network |
+| `402` | `card_required`, `payment_required` | Mainnet only: verify a card on Free, or the monthly credits are used up |
+| `403` | `forbidden` | A publishable key on a route it cannot call, or from an Origin it does not allow |
+| `429` | `rate_limited`, `concurrency_limited` | Wait `Retry-After` |
+| `503` | `busy`, `index_not_ready`, `query_timeout` | Retry after `Retry-After` |
+
+An address without an account is not an error. See [errors](/guides/errors).
+
+## Next
+
+- [Balances](/wallets/balances): fields, filters and what is spendable per token.
+- [Claims, offers, allowances](/wallets/account-state): the rest of the account.
+- [Federation names](/wallets/names): turn `alice*example.com` into an address.
+- [Wallet portfolio](/recipes/wallet-portfolio): a complete example.

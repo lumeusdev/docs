@@ -1,0 +1,133 @@
+---
+title: RWA quickstart
+description: Find the exact asset behind a code, list its holders and check a transfer.
+---
+
+In a few minutes you go from a code such as `USTRY` to the exact asset, its
+largest holders and the answer to "would this transfer work?". You need `curl`
+and `jq`. The steps run on Testnet, where everything is free and no card is needed.
+[On Mainnet](#the-same-on-mainnet) they cost 45 credits.
+
+<Steps>
+<Step title="Create a key">
+
+Open [app.lumeus.dev](https://app.lumeus.dev), switch to **Testnet** and create
+a secret key.
+
+```bash
+# Your Testnet key from app.lumeus.dev (starts with lum_test_)
+export LUMEUS_KEY='paste-your-lum_test_-key'
+export RWA_URL='https://api-testnet.lumeus.dev'
+```
+
+</Step>
+<Step title="Find the exact asset">
+
+Anyone can issue a token with any code. `/v1/rwa/resolve` lists the real assets with
+this code, and separately the tokens that only look like them:
+
+```bash
+curl --fail-with-body -sS --get "$RWA_URL/v1/rwa/resolve" \
+  --data-urlencode 'query=USTRY' \
+  -H "Authorization: Bearer $LUMEUS_KEY" |
+  jq '{match, assets: [.assets[] | {asset, name, status}], lookalikes: (.lookalikes | length)}'
+```
+
+```json
+{
+  "match": "candidates",
+  "assets": [
+    {
+      "asset": "USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4",
+      "name": "Etherfuse USTRY (Testnet)",
+      "status": "verified"
+    }
+  ],
+  "lookalikes": 0
+}
+```
+
+Take the whole ID, never the code:
+
+```bash
+export RWA_ASSET='USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4'
+```
+
+</Step>
+<Step title="List the largest holders">
+
+```bash
+curl --fail-with-body -sS --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/holders" \
+  --data-urlencode 'limit=2' \
+  -H "Authorization: Bearer $LUMEUS_KEY" |
+  jq '{ledger: .read_view.as_of_ledger, holders: [._embedded.records[] | {holder, amount: .balance.amount, permission}]}'
+```
+
+```json
+{
+  "ledger": 6501920,
+  "holders": [
+    {
+      "holder": "GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV",
+      "amount": "3444700.5423300",
+      "permission": "authorized"
+    },
+    {
+      "holder": "CC4JKWPOQSNMYPQMUS5YERHLMQNFNAYLR6GMYHQVD5KEOJ3WOPXJGBT5",
+      "amount": "5247.1798751",
+      "permission": "authorized"
+    }
+  ]
+}
+```
+
+</Step>
+<Step title="Check a transfer">
+
+Nothing is sent to the network, and you need no key of the sender:
+
+```bash
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/assets/$RWA_ASSET/transfer-checks" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "from": "GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV",
+    "to": "GDVTRYGHMZPO3MOHYCIKWNAGYIYVCU65A47IG6B33Y3V3YDVQ74TSZV3",
+    "amount": "10"
+  }' |
+  jq '.check | {would_succeed, stopped_by: [.gates[] | select(.result != "yes") | .message]}'
+```
+
+```json
+{
+  "would_succeed": "no",
+  "stopped_by": ["The receiver has no trustline."]
+}
+```
+
+</Step>
+</Steps>
+
+## The same on Mainnet
+
+Switch the dashboard to **Mainnet** and create a second key. A Free workspace
+[verifies a card](/guides/billing) first; the card is never charged. Then change
+three values and run the steps again:
+
+```bash
+# Your Mainnet key from app.lumeus.dev (starts with lum_live_)
+export LUMEUS_KEY='paste-your-lum_live_-key'
+export RWA_URL='https://api.lumeus.dev'
+export RWA_ASSET='USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC'
+```
+
+In the last step, take one of the holders on Mainnet as the sender. On Mainnet
+`lookalikes` is not `0`: other accounts issue tokens with the same code. That is why
+every request takes the whole ID.
+
+## Next
+
+- [Assets and issuers](/rwa/assets): what `status` and `lookalikes` mean.
+- [Holder list on a date](/rwa/holder-list): the same list for a past day.
+- [Accuracy](/rwa/accuracy): read this before you rely on a number.
+- [Your first webhook](/webhooks/quickstart), then [watch an asset](/webhooks/rwa-events).

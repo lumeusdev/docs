@@ -1,0 +1,128 @@
+---
+title: Federation names
+description: Turn a name such as alice*example.com into a Stellar address.
+---
+
+A federation name is a readable name for a Stellar address, like an email address
+for payments: `alice*example.com` is `alice` at the domain `example.com`. The
+owner of the domain runs a small server that knows which address belongs to each
+name (the standard is SEP-2). This route asks that server for you, so a user can
+type a name instead of 56 characters.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+## Resolve a name
+
+Replace `alice*example.com` with a real name:
+
+{/* not-run: alice*example.com is not a real name */}
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body --get "$API_URL/v1/wallets/resolve" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'name=alice*example.com'
+```
+
+```js JavaScript
+const url = new URL('/v1/wallets/resolve', process.env.API_URL);
+url.searchParams.set('name', 'alice*example.com');
+const res = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
+});
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const { address, memo_type, memo } = await res.json();
+console.log('pay to', address);
+if (memo !== null) console.log(`the payment must carry this ${memo_type} memo:`, memo);
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['API_URL']}/v1/wallets/resolve",
+    params={"name": "alice*example.com"},
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+answer = res.json()
+print("pay to", answer["address"])
+if answer["memo"] is not None:
+    print(f"the payment must carry this {answer['memo_type']} memo:", answer["memo"])
+```
+
+</CodeGroup>
+
+Example answer:
+
+```json
+{
+  "name": "alice*example.com",
+  "address": "GDETB7TYQWZ6NUIKLVYQGUVSIKOBMZRQBTXVKHTFOLEY5UQNDPKDOGEW",
+  "memo_type": "id",
+  "memo": "9007199254740993",
+  "_links": {
+    "self": {"href": "/v1/wallets/resolve?name=alice%2Aexample.com"},
+    "wallet": {"href": "/v1/wallets/GDETB7TYQWZ6NUIKLVYQGUVSIKOBMZRQBTXVKHTFOLEY5UQNDPKDOGEW"}
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The name you asked for, with the domain in lower case |
+| `address` | The address to pay: `G...` or `M...` |
+| `memo_type` | `text`, `id`, `hash`, or `null` when no memo is needed |
+| `memo` | The memo, always as a string, or `null`. An `id` can be larger than a JavaScript number, so do not convert it with `Number()`. A `hash` is base64 |
+
+## Send the memo with the payment
+
+A memo is a short note attached to a Stellar transaction. An exchange often uses one address
+for all its customers and tells them apart by the memo.
+
+<Warning>
+When `memo` is not `null`, put exactly this memo, with this type, on every payment
+to the address. Without it the money arrives, but the receiver cannot see whose it
+is, and it can be lost to your user.
+</Warning>
+
+## Use it safely
+
+- Resolve the name again before each payment and do not store the address in its
+  place: the owner of the domain can point a name to another address. Lumeus keeps
+  an answer for up to 60 seconds.
+- Show the user the address and the memo before they confirm. The answer is what
+  the domain says; Lumeus checks its form, not who is behind it.
+- The address may have no account yet. Read the
+  [wallet profile](/wallets/overview#wallet-profile) and check `exists`.
+- For any token other than XLM, also check that
+  [the account can receive it](/wallets/balances#can-an-account-receive-a-token).
+
+## Errors
+
+| Status | `code` | Meaning and what to do |
+| --- | --- | --- |
+| `400` | `invalid_request` | `name` is missing or is not `name*domain`: exactly one `*`, a name of at most 64 bytes and a valid domain. An email address with `@` is not a federation name |
+| `401` | `unauthorized` | Check the key and that it matches the host's network |
+| `403` | `forbidden` | A publishable key: call this route from your server with a secret key |
+| `404` | `not_found` | The message says which: the domain names no federation server, or it does not know this name. Ask the user to check the spelling |
+| `429` | `rate_limited` | More than 60 lookups a minute in your workspace, or your plan's rate. Wait `Retry-After` |
+| `503` | `unavailable` | The domain gave no usable answer: its server is down or slow, or it answered with an invalid address or memo. Retry after `Retry-After` (10 seconds), a few times at most, then ask the user for the address |
+
+```json
+{"code": "not_found", "error": "example.com does not know this name", "request_id": "req_…"}
+```
+
+Never pay to a guess when a lookup fails. A successful lookup
+[uses credits](/guides/billing) on Mainnet; a failed one is free.
+
+The route works in one direction only: it does not find the name of an address.
+
+## Next
+
+- [Wallet API](/wallets/overview): reserve and signers of the address you found.
+- [Send transactions](/rpc/transactions): submit the payment.
+- [Errors](/guides/errors): bodies and retry rules.

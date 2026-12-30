@@ -10,18 +10,18 @@ what to do about each.
 
 ## Error bodies
 
-REST errors (Activity, Assets and Webhooks) return
+REST errors (every product except RPC) return
 `{"code": ..., "error": ..., "request_id": ...}`. RPC errors keep the JSON-RPC
 2.0 envelope and put the code in `error.data`. Every API response, success or
 error, also carries the same `request_id` in the `X-Request-Id` header (health
 checks excepted).
 
 <CodeGroup>
-```json Activity (400)
-{"code":"invalid_request","error":"unknown query parameter \"lmit\"; supported: order, limit, cursor, since_ledger, until_ledger, generation, snapshot_ledger, direction, include_fees","request_id":"req_d468f510e444f0d89d9b9fa9"}
+```json History (400)
+{"code":"invalid_request","error":"limit must be a positive integer","request_id":"req_…"}
 ```
 
-```json Assets (400)
+```json Wallet (400)
 {"code":"invalid_request","error":"unknown query parameter \"lmit\"; supported: kind, min_balance, include, asset, limit, cursor, as_of_ledger","request_id":"req_cc219718748369d1df8e9545"}
 ```
 
@@ -43,18 +43,19 @@ from the Stellar node.
 | Status | What to do |
 | --- | --- |
 | 200 / 201 | Parse the product response. A new Free or paid webhook endpoint returns `201` already `active`. |
-| 202 | Work is accepted but not finished: a prepaid webhook create still `activating`, a webhook replay job, a repeated test still running, or a pending prepaid-workspace [operation](/guides/idempotency#pending-operations). Poll the returned status; do not start the work again. |
+| 202 | Work is accepted but not finished: a snapshot, a report, an export or a redelivery has started, or a repeated webhook test is still running. Read its status; do not start the work again. |
 | 204 | Success with no body: a Webhooks key revocation, or an RPC notification (a call without `id`). |
 | 400 / 413 | Fix the input. Unknown or repeated query parameters return `400` rather than being ignored. Do not retry unchanged. |
 | 401 | Check the key, the product and the network. The message names the right host for a wrong-network key. |
-| 402 | Mainnet only. The monthly credits are used up (`payment_required`), the Activity request reaches past the plan's history (`history_out_of_plan`), it uses topic search or the `/activity` feed on Free (`plan_upgrade_required`), or a Free workspace has not verified a card (`card_required`, Activity, Assets and RPC); a Free organization creating a Mainnet webhook endpoint also gets `payment_required`. Data requests on Testnet never return `402`; the Webhooks API answers `402 plan_upgrade_required` on both networks when a change would pass the plan's watched-address allowance or create an endpoint without any address, asset or contract (Enterprise only). See [plan limits](#plan-limits). |
+| 402 | Mainnet only. The monthly credits are used up (`payment_required`), the History or RWA request reaches past the plan's history (`history_out_of_plan`), it needs a higher plan (`plan_upgrade_required`), or a Free workspace has not verified a card (`card_required`); a Free organization creating a Mainnet webhook endpoint also gets `payment_required`. On Testnet, credits, history reach and the card check never answer `402`. Plan sizes hold on both networks: `402 plan_upgrade_required` answers a stream or a payment over the plan, and a webhook change when a change would pass the plan's watched-address allowance or create an endpoint without any address, asset or contract (Enterprise only). See [plan limits](#plan-limits). |
 | 403 | The key or account cannot do this (read key, publishable key, unconfirmed email, plan limit such as the webhook endpoint count). |
 | 404 | Check the identifier, organization and network. |
-| 409 | Resolve the conflict: a generation change, an `Idempotency-Key` reused with a different request, or a resource state that does not allow the action. |
-| 410 | The resource or saved result is gone. A new request cannot restore it. |
-| 412 / 428 | Webhooks only: the subscription `ETag` is stale (`412`) or `If-Match` is missing (`428`). See [ETags](#etags-and-preconditions). |
-| 429 | Wait `Retry-After` seconds: a per-minute rate limit or the daily Testnet request cap (`rate_limited`; for the cap `Retry-After` counts to 00:00 UTC), or the plan's parallel Activity queries (`concurrency_limited`, `Retry-After: 1`). See [rate limits](/guides/rate-limits). |
-| 503 | Temporary; the `code` says why and `Retry-After` says when to retry. One exception: a webhook create that says the endpoint kind is [not enabled on this network](#webhooks-not-enabled-on-a-network) is a configuration state, so do not retry it in a loop. |
+| 408 | Streams only: a WebSocket opened without a filter sent no first message in time. Connect again and send the filter, or put it in the URL. |
+| 409 | Resolve the conflict: a rebuilt history, an `Idempotency-Key` reused with a different request, or a resource state that does not allow the action. |
+| 410 | The resource, saved result or stream cursor is gone. A new request cannot restore it. |
+| 412 / 428 | Webhooks only: the endpoint `ETag` is stale (`412`) or `If-Match` is missing (`428`). See [ETags](#etags-and-preconditions). |
+| 429 | Wait `Retry-After` seconds: a per-minute rate limit or a daily Testnet cap (`rate_limited`; for the cap `Retry-After` counts to 00:00 UTC), or the plan's parallel queries (`concurrency_limited`). See [rate limits](/guides/rate-limits). |
+| 503 | Temporary; the `code` says why and `Retry-After` says when to retry. If it goes on, [check the status](/guides/readiness) of the product. One exception: a webhook create that says the endpoint kind is [not enabled on this network](#webhooks-not-enabled-on-a-network) is a configuration state, so do not retry it in a loop. |
 | Other 5xx | Unexpected failure. A timeout is not proof that a write did not happen. |
 
 ## Error codes
@@ -63,36 +64,45 @@ New codes may be added; treat an unknown code by its HTTP status.
 
 | Code | Status | Meaning | What to do |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | Invalid input: a bad parameter, an unknown or repeated query parameter, or a malformed `Idempotency-Key`. Webhooks also uses it for an oversized request body (413). | Fix the request. Do not retry it unchanged. |
+| `invalid_request` | 400 | Invalid input: a bad parameter, an unknown or repeated query parameter, or a malformed `Idempotency-Key`. Webhooks also uses it for an oversized request body (413), and Streams for a missing first message (408). | Fix the request. Do not retry it unchanged. |
 | `unauthorized` | 401 | Missing, revoked, invalid or wrong-network key. | Check the key, product and network. |
 | `payment_required` | 402 | The plan's monthly Mainnet credits are used up (every plan except Enterprise), or a Free organization creates a Mainnet webhook endpoint. | [Upgrade](https://app.lumeus.dev/plans), wait for the next period, or read a more recent range. |
-| `card_required` | 402 | Mainnet on the Free plan (Activity, Assets and RPC): the workspace has not verified a card yet. | Verify a card on the [Billing page](https://app.lumeus.dev/billing). Stripe saves it and never charges it; one card verifies one workspace. Or upgrade. Testnet needs no card. |
-| `plan_upgrade_required` | 402 | The plan does not include this: Mainnet Activity topic search and the `/activity` feed on Free, or (Webhooks, both networks) more watched addresses than the plan's allowance or an endpoint without any address, asset or contract. | Activity: upgrade to Starter or higher, or use Testnet, where every plan has it. Webhooks: remove watched addresses or upgrade; add an address, asset or contract (all-event endpoints are Enterprise). |
-| `history_out_of_plan` | 402 | Mainnet Activity: the range, cursor, pinned snapshot or transaction is older than the plan's history reach. The message names the first readable ledger. | Start at or after that ledger, or upgrade for longer history. |
+| `card_required` | 402 | Mainnet on the Free plan: the workspace has not verified a card yet. | Verify a card on the [Billing page](https://app.lumeus.dev/billing). Stripe saves it and never charges it; one card verifies one workspace. Or upgrade. Testnet needs no card. |
+| `plan_upgrade_required` | 402 | The plan does not include this: Mainnet topic search on Free, RWA exports and reports on Mainnet Free or with more rows than the plan allows, a stream with more addresses than the plan allows or without any address, token or contract, more open payments or payment addresses than the plan allows, or (Webhooks, both networks) more watched addresses than the plan's allowance or an endpoint without any address, asset or contract. | Topic search: upgrade to Starter or higher, or use Testnet, where every plan has it. Streams: watch fewer addresses or upgrade. Payment Tracking: with too many open payments, cancel some or upgrade; with too many addresses, use one that you already use, or upgrade (cancelling does not free an address). RWA: upgrade, or order fewer rows. Webhooks: remove watched addresses or upgrade; add an address, asset or contract (all-event endpoints are Enterprise). |
+| `history_out_of_plan` | 402 | Mainnet History: the range, cursor or transaction is older than the plan's history reach. RWA on Free: the date is more than 30 days ago. For a range or cursor the message names the first readable ledger. | Start at or after that ledger, or upgrade for longer history. |
 | `forbidden` | 403 | The key or account policy does not allow this action. | Use a key with the needed access. |
-| `not_found` | 404 | The resource does not exist in this organization and network. Webhooks also uses it for a deleted subscription (410). | Check the identifier, organization and network. |
-| `topic_search_disabled` | 404 | Contract-event topic search is not enabled on this network. | Use plain contract activity. |
+| `not_found` | 404 | The resource does not exist in this organization and network. Webhooks also uses it for a deleted endpoint (410). | Check the identifier, organization and network. |
+| `asset_not_covered` | 404 | RWA: the asset is in the registry, but its holders, supply and rights are not recorded, or no longer. | Use the registry routes for this asset. `covered` in the registry says which assets are recorded now. |
+| `topic_search_disabled` | 404 | Contract-event topic search is not enabled on this network. | Read the contract history without a `topicN`. |
 | `method_not_allowed` | 405 | The route does not accept this method. The `Allow` header lists the methods it accepts. | Use the documented method and path. |
-| `conflict` | 409 | Conflicting request identity, idempotency key or resource state. | Resolve the conflict; reuse a key only with the same request. |
-| `generation_changed` | 409 | The Activity index generation or network changed since your snapshot. | Restart the walk without `generation` and `snapshot_ledger`. |
-| `history_unavailable` | 409 | Assets: `as_of_ledger` cannot be answered from the balance history. | Start a snapshot job (`POST /snapshots`), or retry the newest ledgers later. |
-| `precondition_failed` | 412 | Webhooks: the subscription version changed. | Read it again for the current `ETag`, then decide. |
+| `conflict` | 409 | Conflicting request identity, idempotency key or resource state. Payment Tracking: the `order_id` exists with other values, another open payment uses the same reference, or the payment can no longer be canceled or matched. In the first two cases `payment_id` names the payment that exists; `fields` names the values that differ under the same `order_id`. | Resolve the conflict; reuse a key only with the same request. |
+| `asset_ambiguous` | 409 | RWA: a code alone names no asset, because many assets can use one code. | Send `CODE:ISSUER` or the contract ID. `GET /v1/rwa/resolve` lists the matches. |
+| `quote_expired` | 409 | RWA: the quote of an export or report is older than 15 minutes. | Ask for a new quote. |
+| `quote_mismatch` | 409 | RWA: the `digest` is not that of the quote, or the quote belongs to the other route (`/v1/rwa/exports` or `/v1/rwa/reports`). | Send `quote_id` and `digest` as `POST /v1/rwa/quotes` returned them. |
+| `storage_full` | 409 | RWA: your files and open jobs take the space of your plan. | Delete files that you have saved (`DELETE /v1/rwa/jobs/{id}/files`), or wait until they expire. |
+| `generation_changed` | 409 | The history was rebuilt since your link was made, for example after a Testnet reset. | Start again from the first page, without a cursor. |
+| `history_unavailable` | 409 | Token and Wallet: `as_of_ledger` cannot be answered from the balance history. RWA: this ledger or time is not recorded for the asset. History: the range starts before the first ledger of the list. | Token and Wallet: start a snapshot job (`POST /v1/snapshots`), or retry the newest ledgers later. RWA: ask for a ledger or time inside the range the message names. History: start at the ledger that the message names; waiting does not help. |
+| `stream_replaced` | 409 | Streams: your workspace opened more streams than its plan allows, so an older one ended: the one with the same filter, or else the oldest. | Do not reconnect it: the newer stream goes on. Close streams you do not need, or upgrade. |
+| `cursor_expired` | 410 | Streams: the cursor is older than what the stream keeps. | Read the missed events from the History API with the same cursor, then connect again. |
+| `precondition_failed` | 412 | Webhooks: the endpoint changed since you read it. | Read it again for the current `ETag`, then decide. |
 | `response_too_large` | 413 | The result exceeds the response budget. | Lower `limit` or narrow the request. |
-| `precondition_required` | 428 | Webhooks: `If-Match` is required. | Send the subscription `ETag` as `If-Match`. |
-| `rate_limited` | 429 | A rate or credit-cap limit, or the daily Testnet request cap, was reached. | Wait `Retry-After` seconds, with jitter. For the daily cap, `Retry-After` is the time until 00:00 UTC. |
-| `concurrency_limited` | 429 | Activity (both networks): the organization already runs its plan's parallel queries (`max_concurrent_queries`). Not charged. | Retry after `Retry-After` (1) seconds, or run fewer reads at once across your keys. |
+| `precondition_required` | 428 | Webhooks: `If-Match` is required. | Send the endpoint `ETag` as `If-Match`. |
+| `rate_limited` | 429 | A rate or credit-cap limit, or a daily Testnet cap, was reached. | Wait `Retry-After` seconds, with jitter. For the daily cap, `Retry-After` is the time until 00:00 UTC. |
+| `concurrency_limited` | 429 | History, Token, Wallet and RWA (both networks): the organization already runs its plan's parallel queries (`max_concurrent_queries`; four times as many on Token and Wallet together, and on RWA). RWA also: five exports and reports are open (`Retry-After: 10`). Not charged. Usage reports and `/v1/logs` run one at a time per organization, wait up to 15 seconds, and then answer the same code. | Retry after `Retry-After` seconds, or run fewer reads at once across your keys. |
 | `internal_error` | 500, other 5xx | Unexpected failure. | Retry with backoff; quote `request_id` when contacting support. |
 | `not_implemented` | 501 | The feature is not available on this host. | Do not retry; use another network or feature. |
 | `busy` | 503 | Reads are saturated: the request queued and was refused. | Retry the same request after `Retry-After` (usually `2`) seconds. |
-| `query_timeout` | 503 | The read ran out of time or (Activity) memory; the message says which. Repeating it unchanged will likely fail again. | Narrow the ledger range (`since_ledger`/`until_ledger`) or lower `limit`, then retry. `Retry-After` is `30`. |
-| `index_not_ready` | 503 | The index or snapshot is not ready yet, or history is rebuilding. | Retry after `Retry-After` seconds. |
+| `query_timeout` | 503 | The read ran out of time or (History) memory; the message says which. Repeating it unchanged will likely fail again. | Narrow the ledger range (`since_ledger`/`until_ledger`) or lower `limit`, then retry. `Retry-After` is `30`. |
+| `index_not_ready` | 503 | The data is not ready yet, or history is rebuilding. | Retry after `Retry-After` seconds. |
 | `topic_coverage` | 503 | The range is outside the contract-event topic index coverage; the message states the covered range. | Pass a range inside the coverage, or retry after `Retry-After` (`60`). |
+| `range_not_covered` | 503 | History: the list does not have the newest ledgers of the range yet. | Retry after `Retry-After` (`60`) seconds. |
+| `data_stale` | 503 | RWA: our newest data is more than one hour old, so questions about now are not answered. | Past ledgers still answer: ask with the `as_of_ledger` that the message names, or retry after `Retry-After` seconds. |
 | `unavailable` | 503 | Another temporary failure (billing, rate limiter, queue). On a webhook create it can instead mean that kind of endpoint is [not enabled on this network](#webhooks-not-enabled-on-a-network) (`Retry-After: 300`). | Retry after `Retry-After` seconds, a few times at most. For the webhook "not enabled" case, stop: retrying does not help. |
-| `submission_outcome_unknown` | 503 | RPC `sendTransaction` only: the answer from the node was lost. | Poll `getTransaction`; see [RPC errors](#rpc-errors). |
+| `submission_outcome_unknown` | 503 | RPC `sendTransaction` only: the answer from the node was lost. In a batch it stands on the call, inside HTTP `200`. | Poll `getTransaction`; see [RPC errors](#rpc-errors). |
 
 ## Plan limits
 
-Some Mainnet Activity `402` and `429` answers come from what the plan includes
+Some `402` and `429` answers come from what the plan includes
 rather than from credits. They have their own codes and cost nothing. Testnet
 has no history reach and no feature gates; its daily cap and the plan's
 parallel query cap apply.
@@ -100,9 +110,9 @@ parallel query cap apply.
 | Case | Status and code | Example message | What to do |
 | --- | --- | --- | --- |
 | Older than the plan's history reach | `402 history_out_of_plan` | `the free plan reaches 30 days of history (ledger 61234567 onwards); start at or after that ledger, or upgrade for longer history` | Start at or after the named ledger, or upgrade. A walk without `since_ledger` starts at that ledger by itself. |
-| Old transaction or pinned snapshot | `402 history_out_of_plan` | `this transaction is older than the free plan's 30 days of history; upgrade for longer history` | Upgrade to read it. |
+| Old transaction | `402 history_out_of_plan` | `this transaction is older than the free plan's 30 days of history; upgrade for longer history` | Upgrade to read it. |
 | Mainnet on Free without a verified card | `402 card_required` | `verify a card at https://app.lumeus.dev/billing to use Mainnet on the Free plan; the card is saved with Stripe and never charged` | Verify a card on the Billing page, or upgrade. |
-| Topic search or the feed on Mainnet Free | `402 plan_upgrade_required` | `Contract-event topic search is not included in the free plan; upgrade to Starter or higher at https://app.lumeus.dev/billing` | Upgrade to Starter or higher, or use Testnet, where every plan can use them. |
+| Topic search on Mainnet Free | `402 plan_upgrade_required` | `Contract-event topic search is not included in the free plan; upgrade to Starter or higher at https://app.lumeus.dev/billing` | Upgrade to Starter or higher, or use Testnet, where every plan can use it. |
 | Webhook watched addresses over the plan's allowance | `402 plan_upgrade_required` | `plan "free" allows 10 watched addresses across all webhook endpoints on this network; 9 are in use and this change adds 2; remove addresses or upgrade at https://app.lumeus.dev/plans` | Remove addresses from an endpoint or upgrade. |
 | Webhook endpoint without any address, asset or contract | `402 plan_upgrade_required` | `an endpoint must set at least one selector: addresses (or account), asset or contract_addr; …` | Add a selector; all-event endpoints are part of Enterprise. |
 | Too many parallel queries | `429 concurrency_limited`, `Retry-After: 1` | `the starter plan runs 2 Activity queries at a time per organization and that many are already running; retry when one finishes, or upgrade for more parallel queries` | Retry after a second, or run fewer reads at once across your keys. |
@@ -112,13 +122,13 @@ Each plan's limits are in [usage and limits](/guides/limits#plan-limits) and in
 
 ## Daily Testnet cap
 
-Testnet is free up to 10,000 requests per organization per UTC day (50,000 on
-Growth, 100,000 on Business, unlimited on Enterprise). Past the cap, every Testnet request is refused until 00:00 UTC,
-and `Retry-After` counts the seconds until then. A refused request costs
+Testnet is free up to 10,000 requests and 1 GB of data per organization per UTC
+day on Free, with [more on paid plans](/guides/limits#testnet-is-free). Past
+either cap, every Testnet request is refused until 00:00 UTC, and `Retry-After` counts the seconds until then. A refused request costs
 nothing and is not counted.
 
 <CodeGroup>
-```json Activity or Assets (429)
+```json Every product except RPC (429)
 {"error":"daily Testnet request cap of 10000 reached; resets at 00:00 UTC","code":"rate_limited","request_id":"req_…"}
 ```
 
@@ -126,6 +136,9 @@ nothing and is not counted.
 {"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"daily Testnet request cap of 10000 reached; resets at 00:00 UTC","data":"rate_limited","request_id":"req_…"}}
 ```
 </CodeGroup>
+
+Past the data cap, the message is `daily Testnet data cap of 1000 MB reached; resets
+at 00:00 UTC`.
 
 In an RPC batch, every call gets this error; a batch that would cross the cap
 is refused whole. A request of notifications only gets `429` with an empty
@@ -147,12 +160,17 @@ error object as `e.response.data.error`.
 | `-32602` | 400 | `invalid_request` | Invalid params for the method (the message names the method and the problem). |
 | `-32000` | 401, 402, 403, 413, 429, 503 | `unauthorized`, `payment_required`, `forbidden`, `response_too_large`, `rate_limited`, `unavailable`, `submission_outcome_unknown` | Gateway policy or availability. |
 
+A `402` with credits left names the credits that the call sets aside and the credits
+that are left: a smaller `pagination.limit` or fewer keys need less.
+
 A method error from the Stellar node itself (for example a ledger outside
 retention) arrives with HTTP `200`, the node's own code and data, and no
-`request_id`. A rejected notification (no `id`) gets the real HTTP status with
+`request_id`. `-32004` is one of them: the node is too busy to simulate, so try again
+after a few seconds. So is `-32603` with a message about `latency`: the node is behind the network, and new
+transactions and accounts show up when it has caught up. [`GET /v1/status`](/guides/readiness) shows that state. A rejected notification (no `id`) gets the real HTTP status with
 an empty body.
 
-`submission_outcome_unknown` means the transaction reached the node but its
+`submission_outcome_unknown` means the transaction may have reached the node but its
 answer was lost, so it may or may not be pending. The error carries
 `transaction_hash` next to `request_id`:
 
@@ -161,13 +179,14 @@ answer was lost, so it may or may not be pending. The error carries
 ```
 
 Poll `getTransaction` with `error.transaction_hash` until it is found or the
-transaction's time bounds expire. Resubmitting the same signed envelope is safe
-(the node answers `DUPLICATE`); do not build a new transaction with a new
+transaction's time bounds expire. Resubmitting the same signed envelope is safe:
+it cannot apply twice. The answer to the second send can be `DUPLICATE`, `TRY_AGAIN_LATER` or `ERROR`, also when the
+first one is on the ledger; only `getTransaction` tells you. Do not build a new transaction with a new
 sequence number first.
 
 ## Webhooks not enabled on a network
 
-`POST /v1/subscriptions` can answer `503 unavailable` with `Retry-After: 300`
+`POST /v1/webhooks` can answer `503 unavailable` with `Retry-After: 300`
 and one of these messages:
 
 - `paid webhooks are not enabled on this network yet`
@@ -187,11 +206,11 @@ answers these with the REST error body, not a JSON-RPC envelope; any `POST /`
 reaches the JSON-RPC handler.
 
 A path with an empty, `.` or `..` segment returns `400 invalid_request`. This
-usually means a shell variable was empty, as in `/accounts//activity` when
+usually means a shell variable was empty, as in `/v1/wallets//balances` when
 `$ACCOUNT` is not set:
 
 ```json
-{"error":"invalid path /accounts//activity: empty, '.' or '..' path segment","code":"invalid_request","request_id":"req_…"}
+{"error":"invalid path /v1/wallets//balances: empty, '.' or '..' path segment","code":"invalid_request","request_id":"req_…"}
 ```
 
 A trailing slash is a different route and returns `404 not_found`.
@@ -202,9 +221,9 @@ A `401` names the key you sent when it is the wrong kind:
 
 | You sent | To | Message |
 | --- | --- | --- |
-| `whk_…` (webhook key) | Activity or Assets | this is a Webhooks management key (whk_); this API takes a lum_ API key |
-| `whsec_…` (signing secret) | Activity or Assets | this is a webhook signing secret (whsec_), not an API key; this API takes a lum_ API key |
-| Anything else that is not a key | Activity or Assets | invalid API key; this API takes a lum_ API key |
+| `whk_…` (webhook key) | A product that takes `lum_` keys | this is a Webhooks management key (whk_); this API takes a lum_ API key |
+| `whsec_…` (signing secret) | A product that takes `lum_` keys | this is a webhook signing secret (whsec_), not an API key; this API takes a lum_ API key |
+| Anything else that is not a key | A product that takes `lum_` keys | invalid API key; this API takes a lum_ API key. RPC says: valid API key required |
 | `lum_…` key | Webhooks | invalid session. Webhooks takes a `whk_` key from **Webhooks > Webhook keys** |
 
 A `lum_test_` key on a Mainnet host, or `lum_live_` on Testnet, also returns
@@ -212,22 +231,42 @@ A `lum_test_` key on a Mainnet host, or `lum_live_` on Testnet, also returns
 
 ## Retry policy
 
-- Retry only `429`, `500`, `502`, `503` and `504`, after `Retry-After` when it
-  is present. Never retry `501 not_implemented`: the feature is off on that host.
+- Of the error answers, retry only `429`, `500`, `502`, `503` and `504`, after `Retry-After` when it
+  is present. RPC itself never answers `502` or `504`, and the other products answer
+  `502` only when the payment provider fails. Both can also come from the network in
+  front of Lumeus, for example while a service restarts, often as HTML and without a code
+  or `Retry-After`. Never retry `501 not_implemented`: the feature is off on that host.
+- When a `GET` ends without an answer, because the connection broke or could not be
+  opened, send it again after a short wait, a few times at most. A read changes nothing.
+- After a `5xx` or a lost answer, a change can have happened all the same. Send
+  the same request again with the same `Idempotency-Key` (webhooks, snapshots,
+  RWA exports and reports) or `order_id` (payments), so that it is not done
+  twice. See [idempotency](/guides/idempotency).
 - Cap the attempts (for example 5) and the total time, and add random jitter.
 - Do not retry `query_timeout` unchanged: narrow the request first.
 - Do not retry a webhook create that says the endpoint kind is
   [not enabled on this network](#webhooks-not-enabled-on-a-network)
   (`Retry-After: 300`).
-- Do not retry `400`, `401`, `403` or `404` unchanged.
+- Do not retry `400`, `401`, `403` or `404` unchanged. One exception: a transaction that has just
+  succeeded [reaches the history](/history/overview#a-transaction-that-you-have-just-sent) about
+  10 seconds later.
 - Never retry `sendTransaction` with a newly built transaction; see
-  `submission_outcome_unknown` above.
+  `submission_outcome_unknown` above. After a `502` or `504`, or when the connection
+  breaks, look the transaction up by its hash first.
 
 ```javascript
 async function getWithRetry(url, key, attempts = 5) {
   for (let i = 1; ; i++) {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${key}` } });
-    if (res.ok) return res.json();
+    let res;
+    try {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${key}` } });
+      if (res.ok) return await res.json();
+    } catch (e) {
+      // No answer, or one that was cut off: the connection broke.
+      if (i === attempts) throw e;
+      await new Promise((r) => setTimeout(r, 2 ** i * 1000 + Math.random() * 500));
+      continue;
+    }
     const body = await res.json().catch(() => ({}));
     const retryable = [429, 500, 502, 503, 504].includes(res.status) && body.code !== "query_timeout";
     if (!retryable || i === attempts) {
@@ -247,13 +286,13 @@ async function getWithRetry(url, key, attempts = 5) {
 
 ## ETags and preconditions
 
-Only Webhooks uses `ETag` and `If-Match`. Read a subscription and save its
+Only Webhooks uses `ETag` and `If-Match`. Read an endpoint and save its
 `ETag`, for example `"3"` (behind compression it may arrive as `W/"3"`; send it
 back as is). Send it as `If-Match` on PATCH, DELETE, signing-key rotation and
-revocation, tests, replay quotes and replays. A missing `If-Match` returns
-`428`; a version that no longer matches returns `412`: read the subscription
+revocation, and tests. A missing `If-Match` returns
+`428`; a version that no longer matches returns `412`: read the endpoint
 again and decide whether your change still applies. See
-[manage subscriptions](/webhooks/lifecycle).
+[manage endpoints](/webhooks/lifecycle).
 
 ## Report an issue
 

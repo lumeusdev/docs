@@ -4,47 +4,47 @@ sidebarTitle: Balance alerts
 description: Get a signed webhook with the new balance whenever a wallet's balance changes, and alert below a threshold.
 ---
 
-Watch a wallet without polling: a `balance.changed` webhook pushes the
-account's new balance for an asset after every ledger that changes it. This
-recipe runs a small receiver that verifies each delivery with the Lumeus
+Watch a wallet without polling: [Webhooks](/webhooks/balance-events) are the right
+tool for balances. A `balance.changed` webhook pushes the account's new balance for
+a token after every ledger (one block of the network) that changes it. This recipe runs a small receiver that verifies each delivery with the Lumeus
 verifier and prints an alert when the XLM balance drops below a threshold.
 
 You need a webhook key (`whk_...`, from **Webhooks > Webhook keys** in the
-dashboard) and a public HTTPS URL for your receiver, such as a `cloudflared`
-tunnel to `localhost:3000`. [Your first webhook](/webhooks/quickstart) shows the
+dashboard; a `lum_` API key does not work here) and a public HTTPS URL for
+your receiver, such as a `cloudflared` tunnel to `localhost:3000`. [Your first webhook](/webhooks/quickstart) shows the
 tunnel setup step by step.
 
 ```bash
 # Your Testnet webhook key, the account to watch and your public HTTPS receiver
 export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
-export WEBHOOKS_URL='https://webhooks-testnet.lumeus.dev'
+export WEBHOOKS_URL='https://api-testnet.lumeus.dev'
 export ACCOUNT='GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR'
 export RECEIVER_URL='https://paste-your-tunnel-host'
 ```
 
 <Warning>
-The sample account is the Testnet Friendbot. Its balance changes in about 240
-ledgers an hour, so a subscription to it uses the Free plan's 1,000 deliveries
-a day in about 4 hours; the endpoint then pauses until 00:00 UTC. Point
-`ACCOUNT` at your own wallet for a quiet stream, and delete the subscription
+The sample account is the Testnet Friendbot. Its balance changes in about 600
+ledgers an hour, so a webhook on it uses the Free plan's 1,000 deliveries
+a day in under 2 hours; the endpoint then pauses until 00:00 UTC. Point
+`ACCOUNT` at your own wallet for a quiet stream, and [delete the webhook](/webhooks/lifecycle#delete)
 when you are done.
 </Warning>
 
-## 1. Subscribe
+## 1. Create the webhook
 
-Create a subscription for one account's balance changes. The response holds the
+Create a webhook for one account's balance changes. The response holds the
 signing secret (`hmac_secret`) only once. The command saves it to
 `webhook-secret.txt` on success and refuses to overwrite an existing file; to
 retry a failed create, run it again in the same shell so it reuses
 `CREATE_KEY`:
 
-{/* not-run: creates a webhook subscription */}
+{/* not-run: creates a webhook */}
 ```bash
 export CREATE_KEY="${CREATE_KEY:-$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)}"
 if [ -e webhook-secret.txt ]; then
   echo 'webhook-secret.txt already exists; not overwriting it' >&2
 else
-  STATUS="$(curl -sS -o create.json -w '%{http_code}' "$WEBHOOKS_URL/v1/subscriptions" \
+  STATUS="$(curl -sS -o create.json -w '%{http_code}' "$WEBHOOKS_URL/v1/webhooks" \
     -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
     -H "Idempotency-Key: $CREATE_KEY" \
     -H 'Content-Type: application/json' \
@@ -53,15 +53,16 @@ else
         asset: "native", event_types: ["balance.changed"]}')")"
   if [ "$STATUS" = 201 ] || [ "$STATUS" = 202 ]; then
     (umask 077 && jq -r .hmac_secret create.json > webhook-secret.txt)
+    unset CREATE_KEY  # the next webhook needs a new one
   fi
   jq 'del(.hmac_secret)' create.json > subscription.json && rm create.json
   echo "HTTP $STATUS" && jq '{id, effective_state, activation_checkpoint, error}' subscription.json
 fi
 ```
 
-`asset: "native"` limits it to XLM; leave it out to get every asset the account
+`asset: "native"` limits it to XLM; leave it out to get every token the account
 holds. `balance.changed` leaves out changes caused only by transaction fees; use
-`balance.changed.fees` to include them. Deliveries start after the subscription
+`balance.changed.fees` to include them. Deliveries start once the webhook
 is `active` (usually right away; see [Lifecycle](/webhooks/lifecycle)).
 
 ## 2. Run the receiver
@@ -222,11 +223,11 @@ The receiver prints:
 2026-10-22T14:16:22Z GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR native 7075597982.5299856 (-)
 ```
 
-- One event per holder, asset and ledger: several changes in one ledger arrive
+- One event per holder, token and ledger: several changes in one ledger arrive
   as one event with the balance after the ledger.
 - `balance` is the new absolute balance, so a missed or repeated delivery never
   leaves your view wrong after the next one. Keep the event with the highest
-  `ledger` per holder and asset.
+  `ledger` per holder and token.
 - Deduplicate on `(network, id)`: delivery is at least once. See
   [Deduplicate](/webhooks/receive#deduplicate).
 
@@ -243,6 +244,6 @@ tried up to 8 times. See [Receive and verify](/webhooks/receive) and
 
 ## Next
 
-- [Balance events](/webhooks/balance-events): selectors, fields and stitching with an Assets snapshot.
+- [Balance events](/webhooks/balance-events): selectors, fields, and how to start from the current balances.
 - [Your first webhook](/webhooks/quickstart): tunnel, test delivery and cleanup.
 - [Wallet portfolio](/recipes/wallet-portfolio): the starting balances for your view.

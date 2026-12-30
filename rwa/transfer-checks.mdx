@@ -1,0 +1,158 @@
+---
+title: Transfer checks
+description: Ask whether a transfer of a real-world asset would work, before you send it.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+A payment with a real-world asset can fail for many reasons: the receiver is
+not approved, has no trustline, or the asset is paused. A transfer check tests
+every rule and names the one that decides. Nothing is sent to the network, and
+no key of the sender is needed.
+
+<RwaSetup />
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body "$RWA_URL/v1/rwa/assets/$RWA_ASSET/transfer-checks" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "from": "GBSYZQFWRQYATCRHREJ5HE55DK6DQU26QSPCBSOHM2YILGOLFYZNNQSV",
+    "to": "GDVTRYGHMZPO3MOHYCIKWNAGYIYVCU65A47IG6B33Y3V3YDVQ74TSZV3",
+    "amount": "10"
+  }'
+```
+
+```js JavaScript
+const res = await fetch(`${process.env.RWA_URL}/v1/rwa/assets/${process.env.RWA_ASSET}/transfer-checks`, {
+  method: 'POST',
+  headers: {
+    Authorization: `Bearer ${process.env.LUMEUS_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    from: 'GBSYZQFWRQYATCRHREJ5HE55DK6DQU26QSPCBSOHM2YILGOLFYZNNQSV',
+    to: 'GDVTRYGHMZPO3MOHYCIKWNAGYIYVCU65A47IG6B33Y3V3YDVQ74TSZV3',
+    amount: '10',
+  }),
+});
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const { check } = await res.json();
+console.log('would succeed:', check.would_succeed);
+for (const gate of check.gates) if (gate.result !== 'yes') console.log(gate.message);
+```
+
+```python Python
+import os, requests
+
+res = requests.post(
+    f"{os.environ['RWA_URL']}/v1/rwa/assets/{os.environ['RWA_ASSET']}/transfer-checks",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_KEY']}"},
+    json={
+        "from": "GBSYZQFWRQYATCRHREJ5HE55DK6DQU26QSPCBSOHM2YILGOLFYZNNQSV",
+        "to": "GDVTRYGHMZPO3MOHYCIKWNAGYIYVCU65A47IG6B33Y3V3YDVQ74TSZV3",
+        "amount": "10",
+    },
+    timeout=30,
+)
+res.raise_for_status()
+check = res.json()["check"]
+print("would succeed:", check["would_succeed"])
+for gate in check["gates"]:
+    if gate["result"] != "yes":
+        print(gate["message"])
+```
+
+</CodeGroup>
+
+Trimmed response (two of seven gates):
+
+```json
+{
+  "check": {
+    "from": "GBSYZQFWRQYATCRHREJ5HE55DK6DQU26QSPCBSOHM2YILGOLFYZNNQSV",
+    "to": "GDVTRYGHMZPO3MOHYCIKWNAGYIYVCU65A47IG6B33Y3V3YDVQ74TSZV3",
+    "amount": {"amount": "10.0000000", "amount_raw": "100000000", "status": "known", "source": "chain"},
+    "path": "payment", "kind": "transfer",
+    "would_succeed": "no",
+    "reason": null,
+    "gates": [
+      {"gate": "from_authorized", "result": "yes", "message": "The sender is authorized.", "decided_by": "issuer"},
+      {"gate": "to_trustline_exists", "result": "no", "message": "The receiver has no trustline.", "decided_by": "holder"}
+    ],
+    "restores": [],
+    "simulation": {"status": "failed", "ledger": 66159906, "error_code": "Error(Contract, #13)"},
+    "agreement": "agree"
+  }
+}
+```
+
+## Read the answer
+
+| `would_succeed` | Meaning |
+| --- | --- |
+| `yes` | Every rule says yes, and the simulation on the network agrees if one was made |
+| `no` | At least one rule says no. The transfer would fail |
+| `unknown` | A rule cannot be read, our records can lack a row of the sender or the receiver, or the rules and the simulation disagree. Do not treat this as a yes |
+
+- **`gates`** are the rules, each with its own `result` and a `message` that you
+  can show. `decided_by` says where the rule comes from: the `holder` (balance,
+  trustline, limit), the `issuer` or a contract it chose (approval), the
+  `network` or the `protocol`.
+- **`simulation`** is a test run on a Stellar node, and `agreement` compares it
+  with the gates. It is `unavailable` when our node does not answer in time. Then
+  only the rules count, and the check costs nothing. It is `not_run` for a past
+  ledger and where there is nothing to simulate.
+- **`restores`** lists archived entries that the transfer has to bring back
+  first. Your wallet or SDK does that in the same transaction, for a fee.
+- **`path`** is `payment` or `asset_contract` for a classic asset, and
+  `token_contract` for a contract token. You can choose the first two in the
+  request; the default is `payment` between two accounts.
+- **`kind`** is `mint` or `burn` when the issuer sends or receives.
+- **An address with an ID** (`M...` or `W...`) is shown as its `G...` or `C...`
+  address, which holds the units. A payment takes one as sender and as receiver.
+  Some contracts take only a plain address. The rule `to_address_with_id_accepted`
+  or `from_address_with_id_accepted` then says `no`: use the plain address. This
+  can only be tested for the current ledger. For a past one ask with the plain
+  address; with an ID the rule is `unknown`, and an `unknown` answer is free.
+
+The answer describes one ledger. A balance or an approval can change right
+after it, so check shortly before you send, and still handle a failed
+transaction. It is a technical result: it does not say that a person may hold
+or transfer the asset, and it is no legal advice.
+
+## A past date
+
+Add `as_of_ledger` to the request to see whether a transfer would have worked
+then. The rules are read after that ledger, and nothing is simulated. When a
+trustline changed since, its limit at that time is not known. The answer is
+then `unknown`, unless another rule says no.
+
+## Credits and errors
+
+A check costs 15 credits on Mainnet, whether the answer is `yes`, `no` or
+`unknown`. It costs nothing when the transfer should have been compared with our
+node and the node did not give all of its part: `simulation.status` is then
+`unavailable`, or a rule such as `to_within_limit` is `unknown` because our node
+did not answer. It also costs nothing when the answer is `unknown` only because we
+[doubt our own records](/rwa/accuracy#problems) of the asset or of one of the two
+addresses; when another rule is `unknown` too, or a rule that these records do not
+touch says `no`, it costs 15. The header `X-Lumeus-Credits` says what each answer cost.
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| `400` | `invalid_request` | Fix the address or amount. `amount` is a decimal string with no more digits than the asset has |
+| `404` | `asset_not_covered` | The rules of this asset are not recorded, or no longer |
+| `409` | `history_unavailable` | `as_of_ledger` is outside our records |
+| `503` | `data_stale` | Our newest data is more than one hour old. Ask again later, or with `as_of_ledger` |
+| `503` | `unavailable` | Wait `Retry-After` seconds and ask again |
+
+[Errors](/guides/errors) lists the codes that every route can return.
+
+## Next
+
+- [Permissions and rights](/rwa/permissions): why an address is approved or not.
+- [Submit transactions](/rpc/transactions): simulate and submit the transfer.
+- [Watch an asset](/webhooks/rwa-events): learn when an approval changes.

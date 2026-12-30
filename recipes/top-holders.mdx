@@ -1,10 +1,11 @@
 ---
 title: Top holders of a token
 sidebarTitle: Top holders
-description: Rank the largest holders of an asset and their share of supply.
+description: Rank the largest holders of a token and their share of supply.
 ---
 
-Get a token's largest holders in one Assets API request. Holders are sorted by
+Get a token's largest holders in one request to the
+[Token API](/tokens/overview). Holders are sorted by
 balance, largest first, and the response carries `holder_count` and `supply`, so
 you can show each holder's share without a second call.
 
@@ -17,7 +18,7 @@ import TestnetSetup from '/snippets/testnet-setup.mdx';
 <CodeGroup>
 
 ```bash curl
-curl --fail-with-body -G "$ASSETS_URL/assets/$ASSET/holders" \
+curl --fail-with-body -G "$API_URL/v1/tokens/$ASSET/holders" \
   -H "Authorization: Bearer $LUMEUS_API_KEY" \
   --data-urlencode 'limit=10' \
   | jq -r '.supply as $supply | ._embedded.records[]
@@ -27,9 +28,9 @@ curl --fail-with-body -G "$ASSETS_URL/assets/$ASSET/holders" \
 
 ```javascript JavaScript
 // Node 18+: save as top-holders.mjs and run `node top-holders.mjs`
-const { ASSETS_URL, ASSET, LUMEUS_API_KEY } = process.env;
+const { API_URL, ASSET, LUMEUS_API_KEY } = process.env;
 
-const url = new URL(`/assets/${ASSET}/holders`, ASSETS_URL);
+const url = new URL(`/v1/tokens/${ASSET}/holders`, API_URL);
 url.searchParams.set('limit', '10');
 
 const response = await fetch(url, { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
@@ -58,7 +59,7 @@ from decimal import Decimal
 import requests
 
 response = requests.get(
-    f"{os.environ['ASSETS_URL']}/assets/{os.environ['ASSET']}/holders",
+    f"{os.environ['API_URL']}/v1/tokens/{os.environ['ASSET']}/holders",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     params={"limit": 10},
     timeout=60,
@@ -78,7 +79,7 @@ for rank, h in enumerate(page["_embedded"]["records"], start=1):
 
 </CodeGroup>
 
-Output for the sample asset (`BTC` on Testnet), trimmed:
+Output for the sample token (`BTC` on Testnet), trimmed:
 
 ```text
 55 holders, supply 2149.9091407
@@ -119,24 +120,24 @@ The response, trimmed to one holder:
 - The JavaScript and Python versions compute shares with integers from
   `balance_raw` and `supply` and round the same way. The curl line uses jq's
   floating point and is for display only.
-- `supply` is `null` when the index has no supply for the token (and at a past
+- `supply` is `null` when the supply of the token is not known (and at a past
   ledger); skip the share column then.
 - `kind` tells accounts (`trustline`, `native`) from contracts (`contract`). The
   largest holders of a token are often pools or vaults, as here. Filter on
   `kind` in your code to rank people only.
 - `limit` is at most 200. For more than 200 holders, follow `_links.next.href`.
 - `min_balance=1` leaves out holders below 1 unit.
-- To find one address's rank, call `GET /assets/{asset}/holders/{address}`. See
-  [Holders](/assets-api/holders).
+- To find one address's rank, call `GET /v1/tokens/{token}/holders/{address}`. See
+  [Token holders](/tokens/holders).
 
 ## Credits
 
 On Mainnet, holders cost 25 credits per started 100 records, so this request
-costs 25 credits. On Testnet it is free and counts toward the daily Testnet cap
-of 10,000. See [Limits and credits](/guides/limits).
+costs 25 credits. On Testnet it is free and counts toward the
+[daily Testnet cap](/guides/limits#testnet-is-free). See [Limits and credits](/guides/limits).
 
 ## Next
 
-- [Holders](/assets-api/holders): filters, ordering and one holder's rank.
+- [Token holders](/tokens/holders): filters, ordering and one holder's rank.
 - [Airdrop holder snapshot](/recipes/airdrop-snapshot): holders at a past ledger.
-- [Token registry](/assets-api/registry): find an asset's ID by code.
+- [Token registry](/tokens/registry): find a token's ID by code.

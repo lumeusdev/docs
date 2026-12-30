@@ -38,6 +38,7 @@ console.log(JSON.stringify(sent, null, 2));
 ```
 
 ```python Python
+# pip install requests
 import json
 import os
 
@@ -102,7 +103,7 @@ print(sent.model_dump_json(by_alias=True, indent=2))
 
 ## Result
 
-The fields of `result` (stellar-rpc 29). Fields marked "Present only when it applies" can be absent.
+The fields of `result` (stellar-rpc 30). Fields marked "Present only when it applies" can be absent.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -126,6 +127,7 @@ The fields of `result` (stellar-rpc 29). Fields marked "Present only when it app
 
 - **Mainnet:** 2 credits plus 1 credit per started 64 KiB of response, so a small answer costs 3 credits. A call that returns a JSON-RPC error costs nothing.
 - **Testnet:** free. Each call counts toward your organization's 10,000 Testnet requests a day; above that, calls get 429 `rate_limited` until 00:00 UTC.
+- The status `ERROR` costs the normal price; `TRY_AGAIN_LATER` costs nothing.
 - Read-only and publishable keys get 403. If the gateway loses the node's answer it returns 503 with `error.data` `submission_outcome_unknown` and `error.transaction_hash`: poll `getTransaction` with that hash before building a new transaction. Resubmitting the same signed envelope is safe. The example response is the stellar-rpc result shape, not a live capture (sending is a write).
 - The plan RPC rate applies per call; each call in a batch counts as one.
 

@@ -1,5 +1,6 @@
 ---
 title: Webhooks overview
+sidebarTitle: Overview
 description: Signed HTTPS pushes of decoded Stellar events, balance changes and test events.
 ---
 
@@ -27,6 +28,8 @@ matches your other filters.
 | Any contract event name, such as `swap` or `approve` | Soroban contract events whose first topic is that symbol (1 to 32 characters of `A-Z`, `a-z`, `0-9`, `_`) |
 | `balance.changed` | The new balance of a holder after each ledger that changes it. See [Balance events](/webhooks/balance-events) |
 | `balance.changed.fees` | The same, plus XLM changes caused only by fees |
+| `rwa.*`, such as `rwa.issuance` | Changes of a real-world asset: issuance, redemption, approvals, large holders. They need an endpoint of their own. See [RWA events](/webhooks/rwa-events) |
+| `payment.updated` | A payment that you track with [Payment Tracking](/payments/overview) changed. It takes no filters, needs an endpoint of its own, and that endpoint can only be managed in the dashboard. See [Get a webhook for every change](/payments/statuses#get-a-webhook-for-every-change) |
 
 A value that fits none of these, such as `balance.everything` or `my-event`,
 returns `400`. A value that is a valid contract event name but looks like a
@@ -38,13 +41,15 @@ Filters combine with AND:
 | Filter | Matches |
 | --- | --- |
 | `addresses` | Up to 1,000 watched addresses. Token events where any of them is `from`, `to`, `to_muxed_address` or `issuer`, and balance events whose holder is one of them. Contract events never match an address; use `contract_addr` |
-| `account` | One watched address: shorthand for a one-entry `addresses` list. Send `account` or `addresses`, not both |
+| `account` | One watched address, matched like an entry of `addresses`. Create with one of the two, not both. It is a field of its own: a later [change of the list](/webhooks/lifecycle#watch-a-list-of-addresses) leaves it as it is |
 | `asset` | `native`, `CODE:ISSUER`, or (for balance events) a `C...` token contract or `pool:<64 hex>` |
 | `contract_addr` | The event's `contract_address`, for token and contract events |
+| `min_amount_raw`, `max_amount_raw`, `direction` | Only large or small amounts, or only one direction. See [Amount and direction](#amount-and-direction) |
 | `event_types` | The event's `type`. `transfer` also matches a contract event whose first topic is `transfer` |
 
-Every endpoint sets at least one of `addresses` (or `account`), `asset` and
-`contract_addr`; `event_types` alone is not enough. An endpoint without any
+Every endpoint for these events sets at least one of `addresses` (or `account`),
+`asset` and `contract_addr`; `event_types` alone is not enough. The types `rwa.*`
+and `payment.updated` have their own rules, on the pages linked above. An endpoint without any
 of them receives every event on the network and is part of the Enterprise
 plan; on other plans the request returns `402` with code `plan_upgrade_required`. Each endpoint watches at most
 1,000 addresses, and the addresses of all your endpoints on a network count
@@ -52,6 +57,58 @@ toward your plan's watched-address allowance (`max_watched_addresses` in
 [`GET /v1/plans`](/guides/billing#the-plan-catalog)). Change the list
 without recreating the endpoint: see
 [Watch a list of addresses](/webhooks/lifecycle#watch-a-list-of-addresses).
+
+### Muxed addresses
+
+An `M...` address stands for a `G...` account with a number in it, a `W...` address for a `C...` contract.
+You can watch both kinds:
+
+- **The base address (`G...` or `C...`)** matches everything, also the payments to its muxed addresses. The
+  event has the base address in `to` and the muxed one in `to_muxed_address`.
+- **A muxed address (`M...` or `W...`)** matches only the payments to it. A sender is always shown with its
+  base address, so with `direction: "out"` a muxed address matches nothing. Balance events have the base
+  address as `holder`, so watch that one for them.
+- **A payment to a `G...` account with an ID memo** counts as one to the `M...` address with that number. So
+  watching the `M...` address finds a customer in both ways of paying. This is so for accounts only.
+- **A redemption** is a token that goes back to its issuer. It is a `burn` event with the issuer in `issuer`,
+  without `to` and without the `M...` address that the sender paid to. So as an issuer let your customers
+  use a memo, and watch your `G...` address without `direction`: with `in` or `out` the redemption is not
+  sent. If you filter by event type, include `burn`.
+
+This is the same in Streams and in the [History API](/history/overview#muxed-addresses).
+
+### Amount and direction
+
+"Tell me about incoming payments of 100 USDC or more" is an address, a token, a direction and a
+smallest amount. Send these fields when you [create the webhook](/webhooks/quickstart):
+
+```json
+{
+  "target_url": "https://example.com/webhooks/lumeus",
+  "account": "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR",
+  "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+  "direction": "in",
+  "min_amount_raw": "1000000000"
+}
+```
+
+Both limits are included. The amount is in the token's smallest unit, as in `amount_raw` of the
+event, and is sent as text. XLM and `CODE:ISSUER` tokens have 7 decimals, so 1 USDC is `10000000`
+and 100 USDC is `1000000000`. A contract token chooses its own decimals; the
+[token registry](/tokens/registry) has them.
+
+| Rule | Matches | Needs |
+| --- | --- | --- |
+| `min_amount_raw`, `max_amount_raw` | Events that move at least, or at most, this amount. Events without an amount do not match | `asset` or `contract_addr`, because amounts of different tokens cannot be compared. Name a contract token in `contract_addr`, not in `asset` |
+| `direction: "in"` | One of your addresses is `to` or `to_muxed_address` | `account` or `addresses` |
+| `direction: "out"` | One of your addresses is `from`: it sends, pays the fee, or has tokens burned or clawed back | `account` or `addresses` |
+
+With a direction, an address no longer matches as the issuer. These return `400`:
+
+- a rule without the filter that it needs, also when a later change removes that filter;
+- `min_amount_raw` above `max_amount_raw`;
+- an amount as a JSON number, or with a decimal point, a sign or leading zeros;
+- a rule on an endpoint for `balance.*`, `rwa.*` or `payment.updated`. Use another endpoint for those.
 
 ### Sample payloads
 
@@ -106,8 +163,8 @@ A contract event (the body of an `approve` delivery):
 }
 ```
 
-The fields are those of the [Activity API event model](/activity/events),
-without the Activity paging fields. Token events can also carry memo and muxed
+The fields are those of the [History API event model](/history/events), without
+its paging fields. Token events can also carry memo and muxed
 destination fields (`memo_type`, `memo`, `to_muxed_id`, `to_muxed_address`).
 On Mainnet, `network` is `pubnet`. Amounts are strings; parse them as exact
 decimals or integers.
@@ -126,33 +183,46 @@ Watched addresses count across all of the organization's endpoints on a
 network, and one endpoint holds up to 1,000. Only Enterprise endpoints may
 leave out every filter and receive all events on the network.
 
-- **Free.** When a ledger's matches would pass the day's 1,000, that ledger is
-  skipped (a `free_quota_exhausted` [coverage gap](/webhooks/recovery)) and the
-  endpoint shows `effective_state: "paused_by_funding"` until 00:00 UTC.
-  `GET /v1/subscriptions/{id}` reports the day's usage in `free_quota`. A second
+- **Free.** When a ledger's matches would pass the day's 1,000, the first ones
+  that fit are delivered, the rest of that ledger is skipped (a
+  `free_quota_exhausted` [coverage gap](/webhooks/recovery)) and the endpoint
+  shows `effective_state: "paused_by_funding"` until 00:00 UTC.
+  `GET /v1/webhooks/{id}` reports the day's usage in `free_quota`. A second
   Free endpoint returns `403`; one on Mainnet returns `402` (`payment_required`).
 - **Paid plans.** Mainnet deliveries draw from your organization's monthly
   credit balance (see [Plans and billing](/guides/billing)); Testnet
   deliveries cost 0 credits. Failed, cancelled and expired deliveries cost
-  nothing, the retries of one event are charged once, and a replay is billed
-  as new deliveries. Upgrading keeps your
+  nothing, and the retries of one event are charged once. Upgrading keeps your
   Free Testnet endpoint; new endpoints count against the plan. When the
   monthly credits are used up, paid Mainnet endpoints pause
   (`plan_not_entitled` coverage gaps) until the next period or an upgrade.
+  Events already queued wait too: they are sent, in order, once credits return,
+  and expire 7 days after they were queued.
+  If Lumeus cannot confirm your credit balance for 15 minutes, new Mainnet
+  events are kept and wait in the same way, without a coverage gap, and are sent
+  in order as soon as it can. Testnet does not wait.
+  Events that arrive around an upgrade or the start of a new period are kept
+  until the new credits are confirmed, usually within a minute, and then sent.
+  So for about a minute after your credits are used up you can see new events as `pending`
+  that then become a `plan_not_entitled` coverage gap, because no new credits came.
   Moving back to Free pauses them until you upgrade again. Nothing is deleted.
 
 Webhooks use their own `whk_` key, created per network in the dashboard under
-**Webhooks > Webhook keys**. `lum_` API keys do not manage webhooks.
+**Webhooks > Webhook keys** or with [`/v1/webhooks/keys`](/webhooks/lifecycle#webhook-keys).
+`lum_` API keys do not manage webhooks, and a `whk_` key works for nothing else.
+
+The API calls a webhook endpoint a *subscription*: you will see that word in
+answers, such as `subscription_id`, and in the API reference.
 
 ## Go live on Mainnet
 
-The API, payloads and signatures are the same on both networks. The host
+The paths, payloads and signatures are the same on both networks. The host
 selects the network; there is no `network` field (an unknown body field
 returns `400` with `invalid JSON body: unknown field "network"`).
 
 | | Testnet | Mainnet |
 | --- | --- | --- |
-| Host | `https://webhooks-testnet.lumeus.dev` | `https://webhooks.lumeus.dev` |
+| Host | `https://api-testnet.lumeus.dev` | `https://api.lumeus.dev` |
 | Key | Testnet `whk_` key | Mainnet `whk_` key (select **Mainnet** in the dashboard, then **Webhooks > Webhook keys**) |
 | Plan | Free or paid | Starter, Growth, Business or Enterprise. Free gets `402` |
 | Cost | 0 credits | 5 credits per delivered event |
@@ -162,23 +232,23 @@ To move a Testnet integration to Mainnet:
 
 1. Upgrade the organization to a paid plan.
 2. Create a Mainnet `whk_` key and point `WEBHOOKS_URL` at
-   `https://webhooks.lumeus.dev`.
+   `https://api.lumeus.dev`.
 3. Deploy your receiver at a stable public HTTPS URL (not a tunnel), with
    events stored under a database unique key (see
    [Deduplicate](/webhooks/receive#deduplicate)).
-4. Create the subscription on the Mainnet host and store its `hmac_secret` in
+4. Create the endpoint on the Mainnet host and store its `hmac_secret` in
    your secret manager. Send a test event, then watch
    [deliveries](/webhooks/recovery#find-failed-deliveries).
 
-{/* not-run: creates a Mainnet subscription */}
+{/* not-run: creates a Mainnet webhook endpoint */}
 ```bash
 # Mainnet: paid plan, Mainnet whk_ key, your production receiver
-export WEBHOOKS_URL='https://webhooks.lumeus.dev'
+export WEBHOOKS_URL='https://api.lumeus.dev'
 export LUMEUS_WEBHOOK_KEY='paste-your-mainnet-whk_-key'
 export RECEIVER_URL='https://hooks.example.com/lumeus'
 export ACCOUNT='paste-the-mainnet-account-to-watch'
 
-curl --fail-with-body -sS "$WEBHOOKS_URL/v1/subscriptions" \
+curl --fail-with-body -sS "$WEBHOOKS_URL/v1/webhooks" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "Idempotency-Key: $(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)" \
   -H 'Content-Type: application/json' \
@@ -194,21 +264,52 @@ curl --fail-with-body -sS "$WEBHOOKS_URL/v1/subscriptions" \
   [Receive and verify](/webhooks/receive#deduplicate).
 - **In order per endpoint.** Each endpoint has exactly one delivery in flight,
   sent in ledger order. The next event goes out when your receiver answers the
-  previous one, so an endpoint's throughput is set by your response time.
-  Answer fast, and split busy filters across several endpoints.
+  previous one, so your response time sets [how many events an endpoint can
+  take](#how-many-events-an-endpoint-can-take).
 - **Retried, then dead.** A failed attempt is retried, up to 8 attempts over
   about 4 minutes; then the delivery is `dead` and the next event goes out.
-  Details in [Receive and verify](/webhooks/receive#retries-and-timeouts).
-- **From activation onward.** Live matching starts after the subscription's
-  `activation_checkpoint` ledger. Read earlier events from
-  [Activity history](/activity/history).
-- **Up to 4,096 events per ledger per endpoint.** A ledger with more matches is
-  recorded as a `payload_or_policy_limit` coverage gap; narrow the filters.
+  You can have it [sent again](/webhooks/recovery#send-failed-deliveries-again) for 7 days. Details in [Receive and verify](/webhooks/receive#retries-and-timeouts).
+- **From activation onward.** Live matching starts after the endpoint's
+  `activation_checkpoint` ledger. Read earlier events from the
+  [History API](/history/accounts).
+- **Up to 4,096 events per ledger per endpoint,** and 16,384 per organization.
+  The first events are delivered in order; the rest of that ledger is recorded
+  as a `payload_or_policy_limit` coverage gap. Narrow the filters.
+- **Up to 100,000 waiting events per paid endpoint,** and 500,000 per
+  organization (200,000 on Starter). While that many events wait, for a
+  slow receiver or for another reason, new ones are recorded as `delivery_backlog_full` coverage gaps.
+  Waiting events are counted from time to time, so for up to a minute after your receiver has
+  caught up, new events can still fall into the gap. [Read them from History](/webhooks/recovery#fill-gaps-from-history).
+  The waiting events of a deleted endpoint count until they are cancelled,
+  usually within a minute, or within a few minutes when many thousand are waiting.
+
+## How many events an endpoint can take
+
+An endpoint sends one event and waits for your answer before it sends the next. The time counts from
+the request to your answer, the way to your server and back included:
+
+| Your receiver answers in | An endpoint takes |
+| --- | --- |
+| 20 ms | Fewer than 50 events a second |
+| 100 ms | Fewer than 10 events a second |
+| 300 ms | About 3 events a second |
+
+Mainnet makes about 170 events a second, and up to 350 in a busy minute. About half of them move XLM. So
+for everything on Mainnet, for all XLM transfers or for another very busy token use a
+[stream](/streams/overview): it does not wait for an answer to each event. Webhooks fit the accounts,
+tokens and contracts that your app watches.
+
+When more events match than your receiver takes, they wait and arrive later and later. To notice
+it early, [watch `oldest_waiting_at`](/webhooks/lifecycle#see-how-long-events-wait). Then answer
+before you process the event, narrow the filters, or split them across several endpoints. From
+100,000 waiting events on, new ones become a [coverage gap](/webhooks/recovery) with the
+reason `delivery_backlog_full`. The endpoint stays `active` and goes on sending, and each delivery makes
+room for a new event. So ask for the coverage too: the state alone does not show the gap.
 
 ## Next
 
 - [Your first webhook](/webhooks/quickstart): receiver, tunnel, create, test.
 - [Receive and verify](/webhooks/receive): headers, signatures, retries.
-- [Manage subscriptions](/webhooks/lifecycle): pause, update, rotate, delete.
+- [Manage webhooks](/webhooks/lifecycle): pause, update, rotate, delete.
 - [Webhooks API reference](/reference/webhooks/subscriptions/create-a-subscription): every
   request and response field.

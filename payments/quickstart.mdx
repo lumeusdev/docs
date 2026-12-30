@@ -1,0 +1,242 @@
+---
+title: Your first tracked payment
+description: Create a payment on Testnet, pay it and see it turn paid.
+---
+
+You play both sides here: you expect 10 XLM, and you are also the payer who sends it. XLM is the coin of
+the Stellar network. Testnet is its free test network, so nothing here costs money.
+
+You need Node.js 22 or newer for two small scripts, and `curl` and `jq`.
+
+<Steps>
+<Step title="Get a Testnet key">
+
+Create a key for **Testnet** at [app.lumeus.dev](https://app.lumeus.dev). It starts with `lum_test_` and
+must be able to write: a read-only key cannot create payments.
+
+```bash
+export LUMEUS_API_KEY='paste-your-lum_test_-key'
+export LUMEUS_URL='https://api-testnet.lumeus.dev'
+```
+
+</Step>
+<Step title="Make the account that receives">
+
+An account must hold a little XLM before it exists. On Testnet, a service called Friendbot gives it away.
+This script makes a new account and fills it:
+
+```javascript receiver.mjs
+// npm install @stellar/stellar-sdk && node receiver.mjs
+import { Keypair } from '@stellar/stellar-sdk';
+
+const receiver = Keypair.random();
+const funded = await fetch(`https://friendbot.stellar.org/?addr=${receiver.publicKey()}`);
+if (!funded.ok) throw new Error(`Friendbot ${funded.status}`);
+console.log(`export ADDRESS=${receiver.publicKey()}`);
+console.error('secret, to use the account later:', receiver.secret());
+```
+
+Run it and copy the `export` line into your terminal:
+
+```text Output (example values)
+export ADDRESS=GBPOBSQMOBQBNE43WCGTX2YNDXIX2LJULDDVBGXENPWUJR65U4ADOQZ7
+```
+
+With your own account, you only need its address. Lumeus never needs its secret key.
+
+</Step>
+<Step title="Say what you expect">
+
+You expect 10 XLM for your invoice `inv-1042`. The memo ID `1042` will tell this payment from others, and
+the payer has one hour:
+
+{/* not-run: creates a payment */}
+```bash
+export EXPIRES_AT="$(node -p 'new Date(Date.now() + 3600e3).toISOString()')"
+
+curl --fail-with-body -sS -X POST "$LUMEUS_URL/v1/payments" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data @- <<JSON | tee payment.json
+{
+  "order_id": "inv-1042",
+  "address": "$ADDRESS",
+  "memo_type": "id",
+  "memo": "1042",
+  "token": "native",
+  "amount": "10",
+  "expires_at": "$EXPIRES_AT"
+}
+JSON
+export PAYMENT_ID="$(jq -r .id payment.json)"
+```
+
+All values are JSON strings, also the numbers. When you run this page a second time, use another `order_id`:
+the same one with other values answers `409 conflict`. If you keep the same `ADDRESS`, use another `memo` too, here and in
+`pay.mjs`.
+
+```json Response (201, example values)
+{
+  "id": "pay_qdjv6mfm7vcwawhzrxamsmpftu",
+  "order_id": "inv-1042",
+  "status": "waiting",
+  "version": 1,
+  "address": "GBPOBSQMOBQBNE43WCGTX2YNDXIX2LJULDDVBGXENPWUJR65U4ADOQZ7",
+  "memo_type": "id",
+  "memo": "1042",
+  "token": "native",
+  "amount": "10.0000000",
+  "amount_raw": "100000000",
+  "amount_received": "0.0000000",
+  "amount_received_raw": "0",
+  "amount_late": "0.0000000",
+  "amount_late_raw": "0",
+  "amount_clawed_back": "0.0000000",
+  "amount_clawed_back_raw": "0",
+  "counts_from_ledger": 6494536,
+  "created_at": "2026-12-28T22:18:59.636499Z",
+  "expires_at": "2026-12-28T23:18:59Z",
+  "payment_count": 0,
+  "payments": [],
+  "claimable_count": 0,
+  "claimable": [],
+  "clawback_count": 0,
+  "clawbacks": [],
+  "details_removed": false,
+  "read_view": {
+    "network": "testnet",
+    "as_of_ledger": 6494535,
+    "as_of_closed_at": "2026-12-28T22:18:56Z"
+  }
+}
+```
+
+If the connection breaks and you do not know whether it worked, send the same request again.
+[`order_id` makes that safe](#send-the-same-request-again).
+
+</Step>
+<Step title="Pay it">
+
+Now you are the payer. The script makes a second account and sends 10 XLM with the memo:
+
+```javascript pay.mjs
+// node pay.mjs
+import { Asset, BASE_FEE, Keypair, Memo, Networks, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
+
+const { ADDRESS, LUMEUS_API_KEY } = process.env;
+const server = new rpc.Server('https://rpc-testnet.lumeus.dev', {
+  headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` },
+});
+
+// A new payer with free Testnet XLM.
+const payer = Keypair.random();
+const funded = await fetch(`https://friendbot.stellar.org/?addr=${payer.publicKey()}`);
+if (!funded.ok) throw new Error(`Friendbot ${funded.status}`);
+
+const account = await server.getAccount(payer.publicKey());
+const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+  .addOperation(Operation.payment({ destination: ADDRESS, asset: Asset.native(), amount: '10' }))
+  .addMemo(Memo.id('1042')) // says what this money is for
+  .setTimeout(60)
+  .build();
+tx.sign(payer);
+
+const sent = await server.sendTransaction(tx);
+if (sent.status !== 'PENDING') throw new Error(`sendTransaction ${sent.status}`);
+console.log('sent', sent.hash);
+```
+
+{/* not-run: sends a Testnet payment */}
+```bash
+node pay.mjs
+```
+
+It prints `sent` and the hash of the transaction. A wallet does the same when somebody enters your
+address, the amount and the memo.
+
+</Step>
+<Step title="Read it until it is paid">
+
+A ledger closes about every 5 seconds, so the payment shows up shortly after:
+
+{/* not-run: needs your payment */}
+```bash
+for _ in $(seq 30); do
+  curl --fail-with-body -sS "$LUMEUS_URL/v1/payments/$PAYMENT_ID" \
+    -H "Authorization: Bearer $LUMEUS_API_KEY" > payment.json || { cat payment.json; break; }
+  jq -r .status payment.json
+  [ "$(jq -r .status payment.json)" = paid ] && break
+  sleep 3
+done
+jq '{status, version, amount_received, payments}' payment.json
+```
+
+```json Output (example values)
+{
+  "status": "paid",
+  "version": 2,
+  "amount_received": "10.0000000",
+  "payments": [
+    {
+      "event_id": "testnet:6494536:62",
+      "tx_hash": "314553baefa1963830f73c491b53ada65bc889aa0fc3bac79360d60392d9cbbf",
+      "ledger": 6494536,
+      "closed_at": "2026-12-28T22:19:01Z",
+      "from": "GCUOETNGQUT6V4IGNH5JGAZPU77XGQOBC54NJF6DHU5QXMCOQXPJBZCL",
+      "amount": "10.0000000",
+      "amount_raw": "100000000",
+      "late": false,
+      "matched_by_hand": false
+    }
+  ]
+}
+```
+
+At `paid`, you go on: pay out a transfer, close a withdrawal or an invoice.
+
+</Step>
+</Steps>
+
+If it stays `waiting`, compare the memo, the token and the address with the payment. Money that came to
+your address with another memo is in the [unmatched payments](/payments/matching#unmatched-payments).
+
+## Send the same request again
+
+`order_id` is your own number for the payment, and it is unique in your workspace on each network. It
+protects you from creating a payment twice. It is optional, but send it always: without it, Lumeus cannot recognize a
+repeated request.
+
+- The **same values** again answer `200` with the payment as it is now. `201` means that it is new.
+- **Other values** under the same `order_id` answer `409 conflict`, and nothing changes.
+
+**After an error `500` or higher, or no answer at all, the payment can exist all the same.** Send the same request again
+with the same `order_id` until you get `200` or `201`. A `201` without the header `X-Lumeus-Credits` is complete:
+the payment exists, and only its charge is not known yet.
+
+On Mainnet a `201` costs 10 credits. A repeat that changes nothing costs a read, 5 credits. On the Free plan a
+create first sets 10 credits aside, so with fewer left a repeat answers `402`. `GET /v1/payments?order_id=...` finds
+the payment for 5.
+
+`expires_at` belongs to the values, so a new "one hour from now" is another value. **Calculate it once, save it
+with your own record before you send the request, and send the saved value each time.** If you did calculate it again,
+the answer says what differs and which payment you already have:
+
+```json Response (409, example values)
+{
+  "error": "this order_id exists as payment pay_qdjv6mfm7vcwawhzrxamsmpftu with another expires_at",
+  "code": "conflict",
+  "request_id": "req_f7b8356b51735d4dca909ade",
+  "payment_id": "pay_qdjv6mfm7vcwawhzrxamsmpftu",
+  "fields": ["expires_at"]
+}
+```
+
+Read that payment with `GET /v1/payments/{id}`. If only `expires_at` differs, it is the payment of your first
+request: use it, with its time limit. If the amount, the token or the address differs, look for the mistake in
+your own numbers.
+
+## Next
+
+- [Payment statuses](/payments/statuses): what to do for each, and a webhook instead of asking again
+  and again.
+- [How payments are matched](/payments/matching): payments without a memo, wrong tokens, claimable balances.

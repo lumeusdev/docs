@@ -4,10 +4,10 @@ sidebarTitle: Sync account history
 description: Copy an account's full history into your database, then keep it current. Safe to stop and resume.
 ---
 
-Keep a local copy of an account's Activity history that you can query with SQL.
-The sync walks the history oldest first, stores each page of records together
-with the link to the next page, and resumes from that link after a crash or
-restart. Rerunning it later fetches only the new ledgers.
+Keep a local copy of an account's history that you can query with SQL. The records
+come from the [History API](/history/accounts). The sync walks the history oldest
+first, stores each page of records together with the link to the next page, and
+resumes from that link after a crash or restart. Rerunning it later fetches only the new ledgers.
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
@@ -26,25 +26,26 @@ sync progress per account. The examples run this schema on SQLite so they work
 as pasted; it is also valid PostgreSQL (use `JSONB` for `body` there).
 
 ```sql
-CREATE TABLE IF NOT EXISTS activity_events (
+CREATE TABLE IF NOT EXISTS history_events (
   network TEXT   NOT NULL,
   id      TEXT   NOT NULL,
   account TEXT   NOT NULL,
   ledger  BIGINT NOT NULL,
   type    TEXT   NOT NULL,
   body    TEXT   NOT NULL,
-  PRIMARY KEY (network, id)
+  PRIMARY KEY (network, account, id)
 );
 
-CREATE TABLE IF NOT EXISTS activity_sync (
+CREATE TABLE IF NOT EXISTS history_sync (
   account                TEXT PRIMARY KEY,
   next_href              TEXT,    -- set while a walk is in progress
   scanned_through_ledger BIGINT   -- set when a walk completes
 );
 ```
 
-`(network, id)` is the same key [webhooks](/webhooks/overview) use for the same
-event, so you can add pushes to this table later. After a Testnet reset, ledger
+The key has the account, because one event can belong to two accounts that you sync:
+the sender and the recipient. [Webhooks](/webhooks/overview) send the same event with the
+same `id`, so you can add their events to this table later. After a Testnet reset, ledger
 numbers and IDs repeat: start a new database.
 
 ## How it works
@@ -57,14 +58,16 @@ numbers and IDs repeat: start a new database.
    transaction, so a crash never loses or duplicates a page.
 3. **Finish.** When `range_complete` is `true`, save `scanned_through_ledger`
    and clear `next_href`. Use `scanned_through_ledger`, not the ledger of the
-   last record: the scan covers ledgers where the account had no activity.
-4. **Retry only what is safe.** `rate_limited` (429) and `busy`,
+   last record: the scan covers ledgers in which nothing happened to the account.
+4. **Retry only what is safe.** `rate_limited` and `concurrency_limited` (429) and `busy`,
    `index_not_ready` or `unavailable` (503) are retried with the same URL after
-   `Retry-After` seconds, at most 5 times. A `Retry-After` over 60 seconds means
+   `Retry-After` seconds, at most 5 attempts in all. A `Retry-After` over 60 seconds means
    the daily Testnet cap is reached: stop and run again after 00:00 UTC.
-   `query_timeout` is never repeated unchanged: the sync stops, and you rerun it
-   with a lower `limit`. Every other error stops the sync; the saved link
-   resumes it.
+   Every other error stops the sync, and the saved link resumes it when the cause is gone.
+   Three need more than that:
+   - `query_timeout`: lower the `limit` in the saved `next_href` too, then rerun.
+   - `409 generation_changed`: delete the copy and start again.
+   - `402 history_out_of_plan`: start at a ledger inside your plan, or upgrade.
 
 ## Run the sync
 
@@ -74,46 +77,46 @@ numbers and IDs repeat: start a new database.
 // Node 22.13+ (built-in node:sqlite): save as sync.mjs and run `node sync.mjs`
 import { DatabaseSync } from 'node:sqlite';
 
-const { ACTIVITY_URL, WALLET, LUMEUS_API_KEY } = process.env;
+const { API_URL, WALLET, LUMEUS_API_KEY } = process.env;
 const LIMIT = 100; // lower it if a page fails with query_timeout
-const RETRYABLE = ['rate_limited', 'busy', 'index_not_ready', 'unavailable'];
+const RETRYABLE = ['rate_limited', 'concurrency_limited', 'busy', 'index_not_ready', 'unavailable'];
 const sleep = (s) => new Promise((resolve) => setTimeout(resolve, s * 1000));
 
-// GET one page. Retries only the codes that are safe to repeat, at most 5 times.
+// GET one page. Retries only the codes that are safe to repeat, at most 5 attempts.
 async function get(href) {
   for (let attempt = 1; ; attempt++) {
-    const response = await fetch(new URL(href, ACTIVITY_URL), {
+    const response = await fetch(new URL(href, API_URL), {
       headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` },
     });
     const page = await response.json().catch(() => ({}));
     if (response.ok) return page;
     const wait = Number(response.headers.get('retry-after') ?? 2);
     if (!RETRYABLE.includes(page.code) || attempt === 5 || wait > 60) {
-      // query_timeout lands here: rerun with a lower LIMIT instead of repeating the URL.
+      // query_timeout lands here: lower the limit, also in the saved next_href, instead of repeating the URL.
       throw new Error(`${response.status} ${page.code}: ${page.error} (${page.request_id})`);
     }
     await sleep(wait);
   }
 }
 
-const db = new DatabaseSync('activity.db');
+const db = new DatabaseSync('history.db');
 db.exec(`
-  CREATE TABLE IF NOT EXISTS activity_events (
+  CREATE TABLE IF NOT EXISTS history_events (
     network TEXT NOT NULL, id TEXT NOT NULL, account TEXT NOT NULL,
     ledger BIGINT NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL,
-    PRIMARY KEY (network, id));
-  CREATE TABLE IF NOT EXISTS activity_sync (
+    PRIMARY KEY (network, account, id));
+  CREATE TABLE IF NOT EXISTS history_sync (
     account TEXT PRIMARY KEY, next_href TEXT, scanned_through_ledger BIGINT);`);
 
-const insert = db.prepare(`INSERT INTO activity_events VALUES (?, ?, ?, ?, ?, ?)
+const insert = db.prepare(`INSERT INTO history_events VALUES (?, ?, ?, ?, ?, ?)
   ON CONFLICT DO NOTHING`);
-const save = db.prepare(`INSERT INTO activity_sync VALUES (?, ?, ?)
+const save = db.prepare(`INSERT INTO history_sync VALUES (?, ?, ?)
   ON CONFLICT (account) DO UPDATE SET next_href = excluded.next_href,
     scanned_through_ledger = excluded.scanned_through_ledger`);
-const state = db.prepare('SELECT * FROM activity_sync WHERE account = ?').get(WALLET);
+const state = db.prepare('SELECT * FROM history_sync WHERE account = ?').get(WALLET);
 
 let href = state?.next_href
-  ?? `/accounts/${WALLET}/activity?order=asc&limit=${LIMIT}`
+  ?? `/v1/history/accounts/${WALLET}?order=asc&limit=${LIMIT}`
     + (state?.scanned_through_ledger ? `&since_ledger=${state.scanned_through_ledger + 1}` : '');
 let scanned = state?.scanned_through_ledger ?? null;
 
@@ -132,8 +135,8 @@ while (href) {
   console.log(`stored ${page._embedded.records.length} records, complete=${page.range_complete}`);
   href = next;
 }
-const { n } = db.prepare('SELECT count(*) AS n FROM activity_events WHERE account = ?').get(WALLET);
-console.log(`${n} records in activity.db, synced through ledger ${scanned}`);
+const { n } = db.prepare('SELECT count(*) AS n FROM history_events WHERE account = ?').get(WALLET);
+console.log(`${n} records in history.db, synced through ledger ${scanned}`);
 ```
 
 ```python Python
@@ -145,14 +148,14 @@ import time
 
 import requests
 
-base, wallet = os.environ["ACTIVITY_URL"], os.environ["WALLET"]
+base, wallet = os.environ["API_URL"], os.environ["WALLET"]
 headers = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
 LIMIT = 100  # lower it if a page fails with query_timeout
-RETRYABLE = {"rate_limited", "busy", "index_not_ready", "unavailable"}
+RETRYABLE = {"rate_limited", "concurrency_limited", "busy", "index_not_ready", "unavailable"}
 
 
 def get(href):
-    """GET one page. Retries only the codes that are safe to repeat, at most 5 times."""
+    """GET one page. Retries only the codes that are safe to repeat, at most 5 attempts."""
     for attempt in range(1, 6):
         response = requests.get(base + href, headers=headers, timeout=60)
         try:
@@ -163,26 +166,26 @@ def get(href):
             return page
         wait = int(response.headers.get("Retry-After", "2"))
         if page.get("code") not in RETRYABLE or attempt == 5 or wait > 60:
-            # query_timeout lands here: rerun with a lower LIMIT instead of repeating the URL.
+            # query_timeout lands here: lower the limit, also in the saved next_href, instead of repeating the URL.
             raise SystemExit(f"{response.status_code} {page.get('code')}: {page.get('error')} ({page.get('request_id')})")
         time.sleep(wait)
 
 
-db = sqlite3.connect("activity.db")
+db = sqlite3.connect("history.db")
 db.executescript("""
-  CREATE TABLE IF NOT EXISTS activity_events (
+  CREATE TABLE IF NOT EXISTS history_events (
     network TEXT NOT NULL, id TEXT NOT NULL, account TEXT NOT NULL,
     ledger BIGINT NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL,
-    PRIMARY KEY (network, id));
-  CREATE TABLE IF NOT EXISTS activity_sync (
+    PRIMARY KEY (network, account, id));
+  CREATE TABLE IF NOT EXISTS history_sync (
     account TEXT PRIMARY KEY, next_href TEXT, scanned_through_ledger BIGINT);
 """)
 state = db.execute(
-    "SELECT next_href, scanned_through_ledger FROM activity_sync WHERE account = ?", (wallet,)
+    "SELECT next_href, scanned_through_ledger FROM history_sync WHERE account = ?", (wallet,)
 ).fetchone()
 next_href, scanned = state if state else (None, None)
 
-href = next_href or f"/accounts/{wallet}/activity?order=asc&limit={LIMIT}" + (
+href = next_href or f"/v1/history/accounts/{wallet}?order=asc&limit={LIMIT}" + (
     f"&since_ledger={scanned + 1}" if scanned else ""
 )
 
@@ -194,19 +197,19 @@ while href:
 
     with db:  # one transaction: records and progress together
         db.executemany(
-            "INSERT INTO activity_events VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            "INSERT INTO history_events VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
             [(r["network"], r["id"], wallet, r["ledger"], r["type"], json.dumps(r))
              for r in page["_embedded"]["records"]],
         )
         db.execute(
-            "INSERT INTO activity_sync VALUES (?, ?, ?) ON CONFLICT (account) DO UPDATE SET "
+            "INSERT INTO history_sync VALUES (?, ?, ?) ON CONFLICT (account) DO UPDATE SET "
             "next_href = excluded.next_href, scanned_through_ledger = excluded.scanned_through_ledger",
             (wallet, href, scanned),
         )
     print(f"stored {len(page['_embedded']['records'])} records, complete={page['range_complete']}")
 
-(n,) = db.execute("SELECT count(*) FROM activity_events WHERE account = ?", (wallet,)).fetchone()
-print(f"{n} records in activity.db, synced through ledger {scanned}")
+(n,) = db.execute("SELECT count(*) FROM history_events WHERE account = ?", (wallet,)).fetchone()
+print(f"{n} records in history.db, synced through ledger {scanned}")
 ```
 
 </CodeGroup>
@@ -218,16 +221,16 @@ new ledgers:
 stored 100 records, complete=false
 stored 100 records, complete=false
 stored 62 records, complete=true
-262 records in activity.db, synced through ledger 5331565
+262 records in history.db, synced through ledger 5331565
 
 stored 0 records, complete=true
-262 records in activity.db, synced through ledger 5331569
+262 records in history.db, synced through ledger 5331569
 ```
 
 Then query your copy:
 
 ```sql
-SELECT type, count(*) FROM activity_events WHERE account = 'GADH5BQZDLFX5WY5HL5X2C3WVH2HWTMC6IIP22VRFGUQZMVQSBFYD4VK' GROUP BY type;
+SELECT type, count(*) FROM history_events WHERE account = 'GADH5BQZDLFX5WY5HL5X2C3WVH2HWTMC6IIP22VRFGUQZMVQSBFYD4VK' GROUP BY type;
 ```
 
 ## Keep it current
@@ -236,18 +239,22 @@ Run the sync on a schedule, for example every minute. Each run starts at
 `scanned_through_ledger + 1`. When nothing new is published yet, the page is
 empty and complete and the saved ledger stays the same; that is not an error.
 
-For a busy account, raise `limit` to 1000 (the account route's maximum) to need
-fewer pages. For pushes instead of polling, add a
-[webhook subscription](/webhooks/overview); its events land on the same `(network, id)` key.
+For a busy account, raise `limit` to need fewer pages: up to 1,000 on paid plans,
+200 on Free. To receive events as they happen instead of polling, add a
+[webhook](/webhooks/overview) or a [stream](/streams/overview); their events have
+the same `id`.
 
 ## Credits
 
 On Testnet the sync is free: each page is one request toward your daily Testnet
-cap of 10,000 requests. A sync every minute that finds nothing new uses 1,440
+cap (10,000 requests on Free), and its size counts toward the
+[daily data cap](/guides/limits#testnet-is-free). A sync every minute that finds nothing new uses 1,440
 requests a day per account.
 
-On Mainnet, account activity costs 10 credits per started 100 records (and an
-empty page costs 10). The first run above would cost 30 credits. A sync every
+On Mainnet, the history of an account costs 10 credits per started 100 records (and an
+empty page costs 10). The first run above would cost 30 credits, or up to 90 when its pages
+are older than 90 days. On Free and Starter the first run begins at the oldest ledger of the
+plan (30 days and one year back). A sync every
 minute costs at least 14,400 credits a day per account, about 432,000 a month,
 so the Free plan's 100,000 credits last about a week for one account and
 Starter's 1,000,000 cover about two accounts. Sync less often, or
@@ -256,6 +263,6 @@ add a [webhook](/webhooks/overview) and sync only to fill gaps. See
 
 ## Next
 
-- [Account history](/activity/history): the sync contract in detail.
-- [Pagination](/activity/pagination): links, snapshots and retries.
+- [Account history](/history/accounts): the sync contract in detail.
+- [Pagination](/history/pagination): links, checkpoints and retries.
 - [Errors](/guides/errors): every `code` and when to retry.

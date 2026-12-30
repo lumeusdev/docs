@@ -1,19 +1,20 @@
 ---
 title: Quickstart
-description: Sign up, get a Testnet key and make your first Activity, Assets and RPC calls.
+description: Get a free Testnet key, make your first request and watch an account live.
 ---
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
-Make your first Activity, Assets and RPC calls on Testnet in about five
-minutes. You need a browser and one of `curl`, Node.js 18+ or Python 3 with
-`requests`.
+In about five minutes you read the history of a Stellar account, look up its
+balances and see its next event arrive live. You need a browser and one of
+`curl`, Node.js 18+ or Python 3 with `requests`. You do not need to know Stellar.
 
-Testnet is free on every plan: up to 10,000 requests a day per organization,
-reset at 00:00 UTC, with no credits used. Credits are for Mainnet.
+You work on **Testnet**, a free copy of the Stellar network whose coins have no
+value. Requests there cost nothing, up to 10,000 a day. Real money moves
+on **Mainnet**.
 
 <Steps>
-<Step title="Sign up and copy your key">
+<Step title="Get a key">
 
 Open [app.lumeus.dev](https://app.lumeus.dev) and sign in with your email.
 Lumeus emails you a six-digit code; there is no password. The first screen
@@ -22,36 +23,33 @@ secret manager. You can create more keys later under **API keys**.
 
 Use a permanent address: disposable email services are not accepted, and one
 mailbox gets one workspace (addresses that differ only by a `+tag`, or by dots
-in Gmail, count as the same mailbox). For more projects, create more keys in
-the same workspace.
+in Gmail, count as the same mailbox).
 
-One key works on the Activity API, the Assets API and RPC of its network.
-Mainnet needs a separate `lum_live_...` key, and on the Free plan a one-time
-[card check](/guides/billing#card-check-for-mainnet-on-free) (the card is never
-charged). Webhooks use their own `whk_...`
-key; see [your first webhook](/webhooks/quickstart).
+This one key opens every product on Testnet. Only
+[Webhooks](/webhooks/quickstart) has a key of its own.
 
 <TestnetSetup />
 
-The JavaScript and Python examples below read the same environment variables.
+`ACCOUNT` is the address of a busy Testnet account. A Stellar address is public
+and starts with `G`. The JavaScript and Python examples below read the same
+variables.
 
 </Step>
-<Step title="Read history and balances">
+<Step title="Make a first request">
 
-Read the two newest token movements of the sample account from the Activity
-API:
+Ask the [History API](/history/overview) for the two newest events of the account:
 
 <CodeGroup>
 
 ```bash curl
-curl --fail-with-body -G "$ACTIVITY_URL/accounts/$ACCOUNT/activity" \
+curl --fail-with-body -G "$API_URL/v1/history/accounts/$ACCOUNT" \
   --data-urlencode limit=2 \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
 ```javascript JavaScript
-// Node 18+. Save as activity.mjs (for top-level await) and run: node activity.mjs
-const url = new URL(`/accounts/${process.env.ACCOUNT}/activity`, process.env.ACTIVITY_URL);
+// Node 18+. Save as history.mjs (for top-level await) and run: node history.mjs
+const url = new URL(`/v1/history/accounts/${process.env.ACCOUNT}`, process.env.API_URL);
 url.searchParams.set('limit', '2');
 
 const response = await fetch(url, {
@@ -63,13 +61,14 @@ console.log(JSON.stringify(page, null, 2));
 ```
 
 ```python Python
+# pip install requests
 import json
 import os
 
 import requests
 
 response = requests.get(
-    f"{os.environ['ACTIVITY_URL']}/accounts/{os.environ['ACCOUNT']}/activity",
+    f"{os.environ['API_URL']}/v1/history/accounts/{os.environ['ACCOUNT']}",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
     params={"limit": 2},
     timeout=60,
@@ -82,19 +81,8 @@ print(json.dumps(response.json(), indent=2))
 
 ```json Response (trimmed to one record)
 {
-  "read_view": {
-    "network": "testnet",
-    "generation": "testnet-2025-12-18-v3",
-    "decoder_version": "activity-v6-sdk-0.7.3-protocol-29",
-    "first_ledger": 3,
-    "snapshot_ledger": 5332409,
-    "published_through": 5332409
-  },
   "range_complete": false,
   "limit": 2,
-  "_links": {
-    "next": { "href": "/accounts/GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR/activity?cursor=0022902513673965569-0000000000&generation=testnet-2025-12-18-v3&limit=2&order=desc&snapshot_ledger=5332409" }
-  },
   "_embedded": {
     "records": [
       {
@@ -117,20 +105,31 @@ print(json.dumps(response.json(), indent=2))
 }
 ```
 
-Then read the same account's current balances from the Assets API:
+Read it as: the account sent 10,000 XLM to another address. `native` is XLM, the
+coin of the network. `ledger` is the number of the block that holds the
+transfer; Stellar calls its blocks ledgers and closes one about every five
+seconds. Amounts are strings, so use `amount_raw` for exact math.
+
+A `401` means that the key is missing, revoked or for the other network; the
+message names the right host.
+
+</Step>
+<Step title="Do something useful next">
+
+Show what the account holds now, with the [Wallet API](/wallets/overview):
 
 <CodeGroup>
 
 ```bash curl
-curl --fail-with-body -G "$ASSETS_URL/accounts/$ACCOUNT/holdings" \
-  --data-urlencode limit=2 \
+curl --fail-with-body -G "$API_URL/v1/wallets/$ACCOUNT/balances" \
+  --data-urlencode kind=native \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
 ```javascript JavaScript
-// Node 18+. Save as holdings.mjs (for top-level await) and run: node holdings.mjs
-const url = new URL(`/accounts/${process.env.ACCOUNT}/holdings`, process.env.ASSETS_URL);
-url.searchParams.set('limit', '2');
+// Node 18+. Save as balances.mjs (for top-level await) and run: node balances.mjs
+const url = new URL(`/v1/wallets/${process.env.ACCOUNT}/balances`, process.env.API_URL);
+url.searchParams.set('kind', 'native');
 
 const response = await fetch(url, {
   headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
@@ -141,15 +140,16 @@ console.log(JSON.stringify(page, null, 2));
 ```
 
 ```python Python
+# pip install requests
 import json
 import os
 
 import requests
 
 response = requests.get(
-    f"{os.environ['ASSETS_URL']}/accounts/{os.environ['ACCOUNT']}/holdings",
+    f"{os.environ['API_URL']}/v1/wallets/{os.environ['ACCOUNT']}/balances",
     headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
-    params={"limit": 2},
+    params={"kind": "native"},
     timeout=60,
 )
 response.raise_for_status()
@@ -169,105 +169,71 @@ print(json.dumps(response.json(), indent=2))
         "code": "XLM",
         "issuer": null,
         "decimals": 7,
-        "balance": "7056467984.5299856",
-        "balance_raw": "70564679845299856",
-        "spendable": "7056467983.5299856",
+        "balance": "12550215051.6854338",
+        "balance_raw": "125502150516854338",
+        "spendable": "12550215050.6854338",
         "source": "ledger_entry",
         "verified": true
       }
     ]
   },
-  "completeness": { "complete": true, "verified": 1, "unverified": 0 },
+  "completeness": { "complete": true, "verified": 50, "unverified": 0 },
   "read_view": {
     "network": "testnet",
-    "as_of_ledger": 5332411,
-    "as_of_closed_at": "2026-10-22T16:14:02Z"
+    "as_of_ledger": 6510575,
+    "as_of_closed_at": "2026-12-29T20:35:36Z"
   }
 }
 ```
 
-Every answer carries `read_view`, the ledger it reflects. Amounts are strings;
-use `amount_raw` and `balance_raw` for exact integer math. A `401` means the key
-is missing, revoked or for the other network; the message names the right host.
+`read_view` says which ledger the answer reflects. `completeness` counts all balances of the
+address, also those that `kind=native` leaves out.
 
-</Step>
-<Step title="Call RPC">
+Then keep a connection open and watch the account live with
+[Streams](/streams/overview). Stop with Ctrl+C:
 
-RPC is standard Stellar JSON-RPC on one endpoint, `POST /`:
+{/* not-run: the stream stays open until you stop it */}
 
-<CodeGroup>
-
-```bash curl
-curl --fail-with-body "$RPC_URL/" \
-  -H "Authorization: Bearer $LUMEUS_API_KEY" \
-  -H 'Content-Type: application/json' \
-  --data '{"jsonrpc":"2.0","id":"health-1","method":"getHealth"}'
+```bash
+curl --no-buffer --get "$API_URL/v1/stream" \
+  --data-urlencode "address=$ACCOUNT" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
-```javascript JavaScript
-// Node 18+. Save as rpc.mjs (for top-level await) and run: node rpc.mjs
-const response = await fetch(`${process.env.RPC_URL}/`, {
-  method: 'POST',
-  headers: {
-    Authorization: `Bearer ${process.env.LUMEUS_API_KEY}`,
-    'Content-Type': 'application/json',
-  },
-  body: JSON.stringify({ jsonrpc: '2.0', id: 'health-1', method: 'getHealth' }),
-});
-const reply = await response.json();
-if (reply.error) throw new Error(`${response.status} ${reply.error.data}: ${reply.error.message}`);
-console.log(JSON.stringify(reply, null, 2));
+A `ledger` message comes about every five seconds, and an `event` message each
+time the account sends or receives something:
+
+```text Output (the event shortened)
+id: 0022902517968936961-0000000000
+event: event
+data: {"cursor":"0022902517968936961-0000000000","event":{"id":"testnet:5332408:13","type":"transfer","amount":"10000.0000000"}}
+
+id: 0022902522263896063-2147483647
+event: ledger
+data: {"cursor":"0022902522263896063-2147483647","ledger":5332408,"closed_at":"2026-10-22T16:13:47Z"}
 ```
 
-```python Python
-import json
-import os
-
-import requests
-
-response = requests.post(
-    f"{os.environ['RPC_URL']}/",
-    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
-    json={"jsonrpc": "2.0", "id": "health-1", "method": "getHealth"},
-    timeout=60,
-)
-reply = response.json()
-if "error" in reply:
-    raise SystemExit(f"{response.status_code} {reply['error'].get('data')}: {reply['error']['message']}")
-print(json.dumps(reply, indent=2))
-```
-
-</CodeGroup>
-
-```json Response
-{
-  "jsonrpc": "2.0",
-  "id": "health-1",
-  "result": {
-    "status": "healthy",
-    "latestLedger": 5332411,
-    "latestLedgerCloseTime": "1792685642",
-    "oldestLedger": 5244415,
-    "oldestLedgerCloseTime": "1792245662",
-    "ledgerRetentionWindow": 120960
-  }
-}
-```
-
-Check for `error` in every JSON-RPC reply, even with HTTP `200`. You can also
-use RPC from the Stellar SDKs by passing the key as a header: see
-[Stellar SDKs](/rpc/sdks).
+The event has the same `id` as in the history, so you can combine both without
+duplicates.
 
 </Step>
 </Steps>
 
+## Go to Mainnet
+
+Mainnet needs its own `lum_live_...` key and the host `https://api.lumeus.dev`.
+Requests there use the credits of your plan. On the Free plan you first pass a
+one-time [card check](/guides/billing#card-check-for-mainnet-on-free); the card
+is never charged. Read [usage and limits](/guides/limits) and
+[plans and billing](/guides/billing) before you go live.
+
 ## Check your usage
 
-`GET /v1/usage` on the Activity host reports today's Testnet requests in its
+`GET /v1/usage` reports today's Testnet requests and data in its
 `testnet` block. Your Mainnet credits are in the `monthly_credits_*` fields.
 
 ```bash
-curl --fail-with-body "$ACTIVITY_URL/v1/usage" \
+curl --fail-with-body "$API_URL/v1/usage" \
   -H "Authorization: Bearer $LUMEUS_API_KEY"
 ```
 
@@ -280,27 +246,30 @@ curl --fail-with-body "$ACTIVITY_URL/v1/usage" \
     "daily_requests_used": 1234,
     "daily_requests_limit": 10000,
     "daily_requests_remaining": 8766,
+    "daily_bytes_used": 5242880,
+    "daily_bytes_limit": 1000000000,
+    "daily_bytes_remaining": 994757120,
     "resets_at": "2026-10-23T00:00:00Z"
   }
 }
 ```
 
-Past the daily cap, Testnet requests return `429 rate_limited` until 00:00 UTC.
-See [usage and limits](/guides/limits#testnet-is-free).
+Past a daily cap, Testnet requests return `429 rate_limited` until 00:00 UTC.
+See [Testnet is free](/guides/limits#testnet-is-free).
 
 ## Next steps
 
-- [Activity API](/activity/overview): full history by account, asset, contract
+- [History API](/history/overview): the full past of an account, token, contract
   or transaction.
-- [Assets API](/assets-api/overview): holdings, ranked holders and the token
-  registry.
-- [RPC](/rpc/overview): current state, simulation and submission.
-- [Your first webhook](/webhooks/quickstart): Free includes one Testnet
-  endpoint.
+- [Token API](/tokens/overview): find a token and list its holders.
+- [Webhooks](/webhooks/quickstart): get events at your own HTTPS endpoint. Free
+  includes one Testnet endpoint.
+- [Payment Tracking](/payments/quickstart): say which payment you expect and learn
+  when it arrives.
+- [RWA API](/rwa/overview): holders, supply and issuer rights of real-world
+  assets.
+- [RPC](/rpc/overview): current contract state, simulation and submission, also
+  from the [Stellar SDKs](/rpc/sdks).
 - [Recipes](/recipes): end-to-end tasks in curl, JavaScript and Python.
-- Before Mainnet, read [usage and limits](/guides/limits) and
-  [plans and billing](/guides/billing).
-
-Each API host also serves its OpenAPI document at `GET /openapi.json`, for
-example `https://api-testnet.lumeus.dev/openapi.json`, for SDK generators and
-agents.
+- [Set up with an agent](/agents/overview): one prompt for Claude Code, Cursor or
+  Codex.

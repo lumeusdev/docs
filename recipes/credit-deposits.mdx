@@ -1,0 +1,211 @@
+---
+title: Credit deposits
+sidebarTitle: Credit deposits
+description: Take the deposits of all customers on one Stellar account and credit each of them exactly once, also after an outage of your server.
+---
+
+An exchange, an anchor or a remittance company often has one Stellar account for the deposits of all its
+customers. Each customer gets a number, and the payment carries it. This recipe credits each deposit to the right customer,
+once, and puts everything that is not clear aside for a person.
+
+It uses two ways to hear of a deposit, and stores both in one table:
+
+- **[Webhooks](/webhooks/overview)** call your server a few seconds after the payment.
+- **The [History API](/history/overview)** brings what no webhook brought, for example because your server was
+  down for longer than Lumeus tries again.
+
+<Note>
+You expect one payment of a known amount, such as an invoice or an order? Then [Payment Tracking](/payments/overview)
+does this work for you. This recipe is for customers who pay any amount at any time.
+</Note>
+
+## Give each customer a number
+
+A customer can send the number in two ways. Offer both, because not every wallet knows the first one:
+
+| | The customer sends to | The number is in |
+| --- | --- | --- |
+| Muxed address | an `M...` address, made from your `G...` address and the number | the address itself |
+| ID memo | your `G...` address, with a memo of the type ID | the memo |
+
+In both cases the event has the number in `to_muxed_id`, so your program reads one field. It is a text, because it can be
+larger than JavaScript can count exactly.
+
+## What your program must check
+
+| Check | Why |
+| --- | --- |
+| `to` is your account, and `type` is `transfer` or `mint` | The webhook also brings your payouts. A `mint` is a payment from the issuer of the token itself |
+| `asset` is on your list, always as `CODE:ISSUER` | Anyone can issue a token with the code `USDC` |
+| The customer comes from `to_muxed_id`, never from `memo` | Each event of a transaction carries its memo. A stranger can trade with your account and write the number of a customer into the memo |
+| The customer exists | Payers mistype numbers |
+| The event is stored once, by `(network, id)` | Lumeus sends an event again when your answer was lost, and the History API brings it too |
+| Your server answers after it has stored the event | An event that was answered is not sent again |
+| Every `clawback` from your account goes to a person | Some issuers can take tokens back, also after you credited them |
+
+Watch the account without `direction: "in"`: a clawback has your account in `from`, so that filter would hide it.
+
+## 1. Create the webhook
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+You also need a webhook key (`whk_...`, from **Webhooks > Webhook keys** in the dashboard) and a public HTTPS address of
+your server, such as a `cloudflared` tunnel to `localhost:3000`. [Your first webhook](/webhooks/quickstart) shows the
+tunnel step by step.
+
+```bash
+export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
+export RECEIVER_URL='https://paste-your-tunnel-host'
+export ACCOUNT='paste-your-G...-deposit-account'
+```
+
+When you only try this out, [delete the webhook](/webhooks/lifecycle#delete) at the end.
+
+The answer has the signing secret (`hmac_secret`) only once. The command saves it to `webhook-secret.txt`. To retry a failed create, run it again in the same shell, so
+that it uses the same `CREATE_KEY`:
+
+{/* not-run: creates a webhook */}
+```bash
+export CREATE_KEY="${CREATE_KEY:-$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)}"
+if [ -e webhook-secret.txt ]; then
+  echo 'webhook-secret.txt already exists; not overwriting it' >&2
+else
+  STATUS="$(curl -sS -o create.json -w '%{http_code}' "$WEBHOOKS_URL/v1/webhooks" \
+    -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+    -H "Idempotency-Key: $CREATE_KEY" \
+    -H 'Content-Type: application/json' \
+    --data "$(jq -n --arg target "$RECEIVER_URL" --arg account "$ACCOUNT" \
+      '{name: "deposits", target_url: $target, account: $account,
+        event_types: ["transfer", "mint", "clawback"]}')")"
+  if [ "$STATUS" = 201 ] || [ "$STATUS" = 202 ]; then
+    (umask 077 && jq -r .hmac_secret create.json > webhook-secret.txt)
+    unset CREATE_KEY  # the next webhook needs a new one
+  fi
+  jq 'del(.hmac_secret)' create.json > subscription.json && rm create.json
+  echo "HTTP $STATUS" && jq '{id, effective_state, activation_checkpoint, error}' subscription.json
+fi
+```
+
+## 2. Run the program
+
+Download the program and the verifier into one folder:
+
+<CodeGroup>
+
+```bash JavaScript
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/deposits.mjs
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify-webhook.mjs
+```
+
+```bash Python
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/deposits.py
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/webhook_receiver.py
+```
+
+</CodeGroup>
+
+Start it with your tokens and the numbers of two customers. `START_LEDGER` is the first ledger after the webhook began, so that nothing falls between the
+two ways:
+
+{/* not-run: needs the webhook of step 1 */}
+<CodeGroup>
+
+```bash JavaScript
+# Node 24+
+export WEBHOOK_SECRET="$(cat webhook-secret.txt)"
+export SUBSCRIPTION_ID="$(jq -r .id subscription.json)"
+export START_LEDGER="$(jq '.activation_checkpoint + 1' subscription.json)"
+export TOKENS='native,USDC:paste-the-issuer' CUSTOMERS='1001,1002'
+node deposits.mjs
+```
+
+```bash Python
+# Python 3.9+
+export WEBHOOK_SECRET="$(cat webhook-secret.txt)"
+export SUBSCRIPTION_ID="$(jq -r .id subscription.json)"
+export START_LEDGER="$(jq '.activation_checkpoint + 1' subscription.json)"
+export TOKENS='native,USDC:paste-the-issuer' CUSTOMERS='1001,1002'
+python3 deposits.py
+```
+
+</CodeGroup>
+
+Send a payment to your account with the ID memo `1001`. A few seconds later the program prints a line like this:
+
+```text
+credit 2.0000000 native customer 1001 testnet:... (webhook)
+```
+
+## How it decides
+
+This part of the program looks at one event. It answers `credit`, `ignore`, or the reason why a person has to look:
+
+<CodeGroup>
+
+```javascript JavaScript
+/** What to do with an event: 'credit', 'ignore', or the reason why a person has to look at it. */
+function decide(e) {
+  if (e.kind !== 'token_transfer') return 'ignore';
+  if (e.type === 'clawback' && e.from === ACCOUNT) return 'clawback'; // the issuer took money back
+  if (!['transfer', 'mint'].includes(e.type) || e.to !== ACCOUNT) return 'ignore'; // a payout or a fee
+  if (!tokens.includes(e.asset)) return 'wrong_token'; // anyone can issue a token called USDC
+  if (e.from === ACCOUNT) return 'from_own_account';
+  // Not e.memo: every event of a transaction carries it, trades too.
+  if (!e.to_muxed_id) return e.to_muxed_text ? 'text_memo' : 'no_reference';
+  return db.prepare('SELECT 1 FROM customer WHERE id = ?').get(e.to_muxed_id) ? 'credit' : 'unknown_customer';
+}
+```
+
+```python Python
+def decide(db, e):
+    """What to do with an event: 'credit', 'ignore', or the reason why a person has to look at it."""
+    if e["kind"] != "token_transfer":
+        return "ignore"
+    if e["type"] == "clawback" and e.get("from") == ACCOUNT:
+        return "clawback"  # the issuer took money back
+    if e["type"] not in ("transfer", "mint") or e.get("to") != ACCOUNT:
+        return "ignore"  # a payout or a fee
+    if e.get("asset") not in TOKENS:
+        return "wrong_token"  # anyone can issue a token called USDC
+    if e.get("from") == ACCOUNT:
+        return "from_own_account"
+    # Not e["memo"]: every event of a transaction carries it, trades too.
+    if not e.get("to_muxed_id"):
+        return "text_memo" if e.get("to_muxed_text") else "no_reference"
+    known = db.execute("SELECT 1 FROM customer WHERE id = ?", (e["to_muxed_id"],)).fetchone()
+    return "credit" if known else "unknown_customer"
+```
+
+</CodeGroup>
+
+| Result | What happened | What a person does |
+| --- | --- | --- |
+| `credit` | A listed token for a known customer | Nothing |
+| `no_reference` | No number came with the money, or it came from a trade or a claimed balance | Ask the payer, or look at the transaction |
+| `text_memo` | The number may be in a memo of the type text | Read it, then credit by hand |
+| `unknown_customer` | Nobody has this number | Ask the payer |
+| `wrong_token` | A token that you do not accept | Never credit it |
+| `from_own_account` | You paid yourself | Nothing |
+| `clawback` | The issuer took tokens back from your account | Find out whom it concerns |
+
+The balance of a customer is the sum of the rows with `credit`. The row and the credit are the same thing, so a program that stops in between
+cannot store one without the other.
+
+## When your server was down
+
+Lumeus tries each event 8 times over about 4 minutes ([retries](/webhooks/receive#retries-and-timeouts)). After that only the History API
+brings it: every 10 minutes (`CHECK_SECONDS`) the program reads the ledgers since its last check. It saves its place only when a range was read to its
+end, so a failed check begins again at the same ledger.
+
+## Before you use it for real money
+
+- **Use your own database.** The program keeps its rows in SQLite so that you can try it. Keep the rule: one table with a unique key on
+  `(network, id)`, and the credit in the same database transaction.
+- **Take your customers from your own table** in place of `CUSTOMERS`.
+- **Compare the sum with the account** once a day, for each token: credits and rows put aside, less payouts and clawbacks, are the balance that the
+  [Wallet API](/wallets/overview) shows. Rows with `from_own_account` do not count, and for XLM the fees and the money that the account began with do.
+- **For Mainnet** set `NETWORK=mainnet` and `API_URL=https://api.lumeus.dev`, and create the webhook there with a Mainnet key.
+- **Not for the issuer of the token itself.** Tokens that go back to their issuer are `burn` events, without `to`. See
+  [muxed addresses](/webhooks/overview#muxed-addresses).

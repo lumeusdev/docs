@@ -1,0 +1,150 @@
+---
+title: RWA API
+sidebarTitle: Overview
+description: Holders, supply, permissions and issuer rights of real-world assets on Stellar.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+A real-world asset (RWA) is a token that stands for something outside the
+chain, such as a government bond or a fund share. The RWA API answers questions
+about these tokens: who holds one now or on a past date, where every unit is,
+who can freeze or take back units, and whether a transfer would work.
+
+<RwaSetup />
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body "$RWA_URL/v1/rwa/assets/$RWA_ASSET/supply" \
+  -H "Authorization: Bearer $LUMEUS_KEY"
+```
+
+```js JavaScript
+const res = await fetch(
+  `${process.env.RWA_URL}/v1/rwa/assets/${process.env.RWA_ASSET}/supply`,
+  { headers: { Authorization: `Bearer ${process.env.LUMEUS_KEY}` } },
+);
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const { supply, read_view } = await res.json();
+console.log(supply.total.amount, 'units,', supply.holder_count, 'holders after ledger', read_view.as_of_ledger);
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['RWA_URL']}/v1/rwa/assets/{os.environ['RWA_ASSET']}/supply",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+page = res.json()
+print(page["supply"]["total"]["amount"], "units,", page["supply"]["holder_count"], "holders after ledger", page["read_view"]["as_of_ledger"])
+```
+
+</CodeGroup>
+
+Trimmed response:
+
+```json
+{
+  "asset": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+  "read_view": {
+    "network": "pubnet", "as_of_ledger": 66149823,
+    "as_of_closed_at": "2026-12-23T15:42:08Z", "current": true, "stale": false
+  },
+  "coverage": {"status": "complete", "from_ledger": 66132543, "to_ledger": null, "gaps": []},
+  "data_version": 2,
+  "data_state": "ok",
+  "problems": [],
+  "reconciliation": {"status": "matched", "ledger": 66149823, "difference_raw": null},
+  "supply": {
+    "total": {"amount": "11169087.7284444", "amount_raw": "111690877284444", "status": "known", "source": "chain"},
+    "holder_count": 326
+  }
+}
+```
+
+Every answer about an asset says how far you can trust it: the ledger it
+describes (`read_view`), where our records begin and end (`coverage`) and the result of
+our last comparison with the chain (`reconciliation`). See
+[accuracy](/rwa/accuracy).
+
+## Networks
+
+| Network | Base URL | Key |
+| --- | --- | --- |
+| Mainnet | `https://api.lumeus.dev` | `lum_live_...` |
+| Testnet | `https://api-testnet.lumeus.dev` | `lum_test_...` |
+
+Use the same `lum_` key as for the other products. Each network
+has its own assets: `GET /v1/rwa/assets` lists them.
+
+## Endpoints and credits
+
+Credits apply on Mainnet. On Testnet every request costs 0 and counts toward
+the [daily Testnet cap](/guides/limits#plan-limits).
+
+| Route | Returns | Credits |
+| --- | --- | --- |
+| `GET /v1/rwa/assets`, `GET /v1/rwa/issuers` | [Assets and issuers](/rwa/assets) | 5 per 100 records |
+| `GET /v1/rwa/assets/{asset}`, `GET /v1/rwa/issuers/{id}`, `GET /v1/rwa/resolve` | One asset, one issuer, a search | 5 |
+| `GET /v1/rwa/assets/{asset}/holders` | [Holders](/rwa/holders-supply), now or on a past date | 25 per 100 records |
+| `GET /v1/rwa/assets/{asset}/holders/{address}` | One holder's balance and permission | 10 |
+| `GET /v1/rwa/assets/{asset}/holders/{address}/history` | Balance changes of one holder | 25 per 100 records |
+| `GET /v1/rwa/accounts/{address}/positions` | Every recorded real-world asset of an address | 10 per 100 records |
+| `GET /v1/rwa/assets/{asset}/supply` | Total and [parts of the supply](/rwa/holders-supply#supply-and-its-parts) | 25 |
+| `GET /v1/rwa/assets/{asset}/supply/history` | Supply by hour, day or week | 25 per 100 records |
+| `GET /v1/rwa/assets/{asset}/lifecycle` | Issuance, redemption and forced moves | 25 per 100 records |
+| `GET /v1/rwa/assets/{asset}/controls` | [Issuer rights](/rwa/permissions#issuer-rights) | 10, at most 25 for a very long answer |
+| `GET /v1/rwa/assets/{asset}/controls/history` | Changes of these rights | 25 per 100 records |
+| `GET /v1/rwa/assets/{asset}/permissions/{address}` | [Permission](/rwa/permissions) of one address | 10 |
+| `GET /v1/rwa/assets/{asset}/permission-changes` | Changes of permissions | 25 per 100 records |
+| `POST /v1/rwa/assets/{asset}/transfer-checks` | [Would this transfer work](/rwa/transfer-checks) | 15 |
+| `POST /v1/rwa/exports` | [An export file](/rwa/exports) | 250, and 5 per 100 rows |
+| `POST /v1/rwa/reports` | [A signed report](/rwa/exports) | 500, and 5 per 100 rows |
+| Coverage, comparisons, quotes, job list and status, downloads, methods and corrections | | 0 |
+
+"Per 100" means per started 100, and an empty page costs as much as one. A
+page of 100 holders costs 25 credits, a page of 101 costs 50. An answer never
+costs more than a full page of its `limit`, so you know the most before you ask.
+
+The response header `X-Lumeus-Credits` says what the answer was charged. It is
+`0` for errors, free routes and everything on Testnet. Starting an export or a
+report also answers `0`: the job names its cost in `charged_credits` when it is
+done. When the header is missing, the charge is not known. Count the most that
+the request can cost.
+
+## Limits
+
+| Limit | Free | Starter | Growth | Business | Enterprise |
+| --- | --- | --- | --- | --- | --- |
+| Mainnet history | 30 days | From the first recorded ledger | From the first recorded ledger | From the first recorded ledger | From the first recorded ledger |
+| Requests at the same time | 4 | 8 | 24 | 48 | 128 |
+| Rows in one Mainnet export or report | None | 100,000 | 1,000,000 | 5,000,000 | By agreement |
+
+- **Pages:** `limit` defaults to 100, and the largest page is 200 records (100 on
+  Free). Larger values are lowered.
+- **Jobs:** 5 exports and reports of a workspace can wait or run at a time.
+- **Keys:** [publishable keys](/guides/browser-keys) can read assets, issuers
+  and `/v1/rwa/resolve`. Everything else needs a secret key on your server.
+
+[Usage and limits](/guides/limits#rwa-api) has the rest.
+
+## Identifiers and amounts
+
+- **Asset:** `CODE:ISSUER` for a classic asset, or a `C...` contract ID for a
+  contract token. A code alone never names an asset: `USTRY` answers
+  `409 asset_ambiguous`.
+- **Address:** a `G...` account or a `C...` contract. An `M...` address
+  resolves to its `G...` account, and a `W...` address to its `C...` contract.
+- **Amount:** `amount` is a decimal string and `amount_raw` a whole number of
+  the smallest unit. Never parse them as floating-point numbers. `status` says
+  whether the amount is known. See [unknown is not zero](/rwa/accuracy#unknown-is-not-zero).
+
+## Next
+
+- [Quickstart](/rwa/quickstart): from a name to a holder list and a transfer check.
+- [Accuracy](/rwa/accuracy): how to read `problems`, `coverage` and `unknown`.
+- [Watch an asset](/webhooks/rwa-events): get a webhook for every issuance, freeze or redemption.

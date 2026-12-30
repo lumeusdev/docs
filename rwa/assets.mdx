@@ -1,0 +1,202 @@
+---
+title: Assets and issuers
+description: Find the exact asset, see the proof for its ID, and tell it from lookalikes.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+The registry lists real-world assets on Stellar by their exact ID, with the
+issuer and the proof for the ID. Use it to turn a code, a name or an ISIN into
+the asset you mean, and to warn a user about tokens that only look like it.
+
+<RwaSetup />
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body --get "$RWA_URL/v1/rwa/resolve" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'query=USTRY'
+```
+
+```js JavaScript
+const url = new URL('/v1/rwa/resolve', process.env.RWA_URL);
+url.searchParams.set('query', 'USTRY');
+const res = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_KEY}` },
+});
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const { assets, lookalikes } = await res.json();
+for (const a of assets) console.log(a.asset, a.name, a.status);
+console.log(lookalikes.length, 'lookalikes');
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['RWA_URL']}/v1/rwa/resolve",
+    params={"query": "USTRY"},
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+body = res.json()
+for a in body["assets"]:
+    print(a["asset"], a["name"], a["status"])
+print(len(body["lookalikes"]), "lookalikes")
+```
+
+</CodeGroup>
+
+Trimmed response:
+
+```json
+{
+  "query": "USTRY",
+  "match": "candidates",
+  "assets": [
+    {
+      "asset": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+      "kind": "classic", "code": "USTRY", "name": "Etherfuse USTRY",
+      "category": "government_debt", "decimals": 7,
+      "status": "verified", "covered": true,
+      "issuer": {"id": "etherfuse", "name": "Etherfuse"},
+      "evidence": [
+        {"kind": "stellar_toml", "supports": "names_id", "source": "https://etherfuse.com/.well-known/stellar.toml", "date": "2026-12-23"}
+      ]
+    }
+  ],
+  "lookalikes": [
+    {
+      "asset": "USTRY:GB3P5ZNOUFIOBTBSFMTBEDNBR3I3Z7DPM6QNOYVO4K7HNIVOECB2J567",
+      "code": "USTRY",
+      "imitates": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+      "reasons": ["same_code"], "review": "detected"
+    }
+  ]
+}
+```
+
+`match` is `exact_id` only when you ask with a whole ID. With `candidates` you
+choose, even when the list has one entry. `none` means that the registry has no
+such asset.
+
+## Is this the right asset?
+
+`status` says how sure we are that this exact ID belongs to the named asset.
+It says nothing about the quality of the asset or its issuer.
+
+| `status` | Meaning |
+| --- | --- |
+| `verified` | A document of the issuer or platform names this exact ID, and a person confirmed it |
+| `probable` | The asset is on the chain and everything fits, but the issuer does not name the ID, or no person has confirmed it yet |
+| `candidate` | Found, not yet confirmed |
+
+`evidence` lists the proof with its source and date. An issuer has a `status`
+too. It is about the issuer's record, and can be `candidate` while its assets
+are `verified`.
+
+**Lookalikes** share the code, the name or the domain and are not the asset.
+`review: detected` means that our rules found the token and no person has
+confirmed it yet. Show such a token as "not the same asset", not as fraud.
+
+## Two kinds of assets
+
+| `kind` | Asset ID | Where balances are |
+| --- | --- | --- |
+| `classic` | `CODE:ISSUER` | In the trustline of an account. A contract holds them in its own storage |
+| `contract` | `C...` | In the storage of the token contract, for accounts and contracts |
+
+A trustline is an account's opt-in to hold a classic asset. `contracts` lists
+the contracts that belong to an asset, for example the one that makes a classic
+asset usable in smart contracts (`relation: sac`). `relations` links assets
+that depend on each other: a wrapper holds units of another asset, so never add
+up the supply of related assets.
+
+`contract_support` says how well we understand the code of a contract token:
+`verified`, `recognized` or `unknown`.
+
+## Categories
+
+`category` says what an asset represents. The registry can get new words, so
+show a word that you do not know as "other".
+
+| `category` | What it is |
+| --- | --- |
+| `government_debt`, `sovereign_bond` | Bills or bonds of a state |
+| `treasury_fund`, `money_market_fund`, `overnight_swap_fund` | A fund of short government debt, money market papers or overnight swaps |
+| `bond_fund`, `high_yield_bond_fund`, `equity_fund`, `multi_asset_fund` | A fund of bonds, riskier bonds, shares or several kinds of assets |
+| `clo_fund`, `private_credit_fund`, `digital_asset_cash_and_carry_fund` | A fund of packaged loans, of private loans, or of digital assets held against futures |
+| `corporate_bond`, `private_equity_linked_bond` | A bond of a company, or one that follows shares of a private company |
+| `private_credit`, `agricultural_receivables` | Loans outside the bond market, or payments owed to farm businesses |
+| `company_share`, `participation_right` | A share of a company, or a right to part of its results |
+| `managed_certificate` | A certificate that follows a portfolio run by a manager |
+| `real_estate` | A property, or a part of one |
+| `commodity_gold`, `commodity_silver`, `commodity_copper` | Metal |
+| `fiat_anchored`, `yield_bearing_dollar`, `principal_token` | A token tied to a currency, a dollar token that earns yield, or the part of such a token without its yield |
+| `unknown` | We do not know yet |
+
+## List assets and issuers
+
+```bash
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'issuer=etherfuse' \
+  --data-urlencode 'limit=20'
+```
+
+| Parameter | Route | Rules |
+| --- | --- | --- |
+| `status` | `/v1/rwa/assets` | `verified`, `probable` or `candidate` |
+| `issuer` | `/v1/rwa/assets` | An issuer ID from `/v1/rwa/issuers`, such as `etherfuse` |
+| `category` | `/v1/rwa/assets` | One of the [categories](#categories), such as `government_debt` |
+| `lifecycle_state` | `/v1/rwa/assets` | `active`, `empty` (no units exist), `ended`, `unknown` or `all`. Without it the list leaves out `empty` and `ended` |
+| `limit`, `cursor` | Both | Page size (default 100) and the cursor from `_links.next.href` |
+
+An asset with `covered: true` has holders, supply, permissions and issuer
+rights now. For an asset that we never recorded those routes answer `404` with
+`asset_not_covered`, and only the registry entry exists. Records can also
+[end](/rwa/accuracy#when-the-records-of-an-asset-end):
+`/v1/rwa/assets/{asset}/coverage` then names the last ledger.
+
+## An asset that is missing
+
+A whole ID that is not in the registry answers `404` with `not_found`. To have the
+asset added, write to [hello@lumeus.dev](mailto:hello@lumeus.dev) with:
+
+- its whole ID, `CODE:ISSUER` or `C...`
+- what one unit stands for
+- a link to a page of the issuer or its platform that names this ID, such as the
+  `stellar.toml` of the issuer's domain
+- the first date that you need
+
+You need not be the issuer. We check the proof: with a document that names the ID
+the asset can become `verified`, and without one at most `probable`
+([what the words mean](#is-this-the-right-asset)). An asset is not added when no
+public document says what it stands for.
+
+Records of holders, supply and permissions begin on the day we add the asset. So
+write before the first date that you need, such as a record date. If you need an
+earlier date, name it in your message.
+
+## Credits and errors
+
+A list costs 5 credits per started 100 records on Mainnet; one asset, one
+issuer and `/v1/rwa/resolve` cost 5. [Publishable keys](/guides/browser-keys) work on
+all of these routes, so a browser can call them.
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| `400` | `invalid_request` | Fix the ID or the parameter named in the message |
+| `404` | `not_found` | The registry has no such asset or issuer. [An asset can be added](#an-asset-that-is-missing) |
+| `404` | `asset_not_covered` | Registered, but its holders, supply and rights are not recorded, or no longer |
+| `409` | `asset_ambiguous` | You sent a code. Ask `/v1/rwa/resolve` and send the whole ID |
+
+[Errors](/guides/errors) lists the codes that every route can return.
+
+## Next
+
+- [Holders and supply](/rwa/holders-supply): who holds the asset and where every unit is.
+- [Permissions and rights](/rwa/permissions): who may hold it and what the issuer can do.
+- [Watch an asset](/webhooks/rwa-events), also for confirmed lookalikes.

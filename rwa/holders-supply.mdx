@@ -1,0 +1,283 @@
+---
+title: Holders and supply
+description: Who holds a real-world asset, where every unit is, and how both changed.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+Use these routes for a holder table, for one investor's balance, and to explain
+where the units of an asset are. The same routes answer for now and for a past
+date, and for classic assets and contract tokens.
+
+<RwaSetup />
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/holders" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'limit=100'
+```
+
+```js JavaScript
+const url = new URL(`${process.env.RWA_URL}/v1/rwa/assets/${process.env.RWA_ASSET}/holders`);
+url.searchParams.set('limit', '100');
+const res = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_KEY}` },
+});
+if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+const page = await res.json();
+console.log(page.holder_count, 'holders after ledger', page.read_view.as_of_ledger);
+for (const h of page._embedded.records) console.log(h.holder, h.balance.amount);
+```
+
+```python Python
+import os, requests
+
+res = requests.get(
+    f"{os.environ['RWA_URL']}/v1/rwa/assets/{os.environ['RWA_ASSET']}/holders",
+    params={"limit": 100},
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_KEY']}"},
+    timeout=30,
+)
+res.raise_for_status()
+page = res.json()
+print(page["holder_count"], "holders after ledger", page["read_view"]["as_of_ledger"])
+for h in page["_embedded"]["records"]:
+    print(h["holder"], h["balance"]["amount"])
+```
+
+</CodeGroup>
+
+Trimmed response:
+
+```json
+{
+  "_embedded": {
+    "records": [
+      {
+        "holder": "GA727XJUNMXMB4SSU3D4CIXZ5A4XK35WJAFNNSDHY3O5462WILRYCSAS",
+        "balance": {"amount": "9549864.6630000", "amount_raw": "95498646630000", "status": "known", "source": "chain"},
+        "location": "trustline", "entry_state": "live",
+        "permission": "authorized", "clawback": "not_possible",
+        "since_ledger": null
+      },
+      {
+        "holder": "CCX2TYR4AQTPPMTZOIMP3YIBHAYLLSTXVP47PAGTL753PCQFSKV32MIA",
+        "balance": {"amount": "1015186.5878430", "amount_raw": "10151865878430", "status": "known", "source": "chain"},
+        "location": "contract_storage", "entry_state": "live",
+        "permission": "authorized", "clawback": "not_possible",
+        "since_ledger": 66145719
+      }
+    ]
+  },
+  "holder_count": 326,
+  "asset": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+  "read_view": {"network": "pubnet", "as_of_ledger": 66149823, "current": true}
+}
+```
+
+The largest balance comes first. A holder is an address with a balance above
+zero, an account or a contract. The issuer is not a holder of its own asset,
+and an address can stand for many people, for example that of an exchange.
+A holder whose balance is `unknown` stays in the list, at the place of the last
+balance that we recorded.
+
+| Field | Meaning |
+| --- | --- |
+| `location` | `trustline` of an account, or `contract_storage` |
+| `entry_state` | `live`, `expired` or `evicted`. See [archived balances](#archived-balances) |
+| `permission`, `clawback` | See [permissions](/rwa/permissions) |
+| `buckets` | Parts of the balance, for tokens that split it. Empty for most assets |
+| `since_ledger` | The ledger of the last balance change. `null` when it was before our records begin, or when the balance is `unknown` |
+| `recorded_balance` | `null`, except when a balance is `unknown` and the last one that we recorded can still help. See [when a row is missing](/rwa/accuracy#when-a-row-of-a-holder-is-missing) and [when a comparison finds a difference](/rwa/accuracy#when-a-comparison-finds-a-difference) |
+
+| Parameter | Rules |
+| --- | --- |
+| `as_of_ledger` or `as_of_time` | A past date. See [holder list on a date](/rwa/holder-list) |
+| `min_balance` | Leaves out smaller holders. A decimal in units of the asset, such as `5000` or `0.5`, not raw units. `holder_count` still counts all |
+| `include=zero` | Also lists empty trustlines and balances |
+| `limit`, `cursor` | Page size and the cursor from `_links.next.href`. A cursor keeps its ledger, so all pages agree |
+
+## One holder
+
+```bash
+curl --fail-with-body "$RWA_URL/v1/rwa/assets/$RWA_ASSET/holders/$HOLDER" \
+  -H "Authorization: Bearer $LUMEUS_KEY"
+```
+
+An address without a balance answers `200` with a balance of zero and its
+permission, not `404`. The history lists every change of the balance with the
+transaction that made it:
+
+```bash
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/holders/$HOLDER/history" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'limit=2'
+```
+
+```json
+{
+  "_embedded": {
+    "records": [
+      {
+        "id": "pubnet:66142447:rc:3:382:0:6b9bfb274006a300:position.USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC.GBCC4DK4KJQTQ6CZVNOZTZYDHMFKZMRSXLE2JN3NWBBGEAUKZHUTDDXA",
+        "kind": "change",
+        "holder": "GBCC4DK4KJQTQ6CZVNOZTZYDHMFKZMRSXLE2JN3NWBBGEAUKZHUTDDXA",
+        "before": {"amount": "19.7797934", "status": "known"},
+        "after": {"amount": "0.0000000", "status": "known"},
+        "transaction_hash": "5097f396a05b0ed7b7ae68e1272d9eb600f02f0ebc46ef83afc0aad3fcf18896",
+        "operation_index": 1, "ledger": 66142447, "closed_at": "2026-12-23T05:27:23Z"
+      }
+    ]
+  }
+}
+```
+
+`GET /v1/rwa/accounts/{address}/positions` turns the question around: every
+real-world asset of one address that we record, each with its balance and permission.
+An asset with `covered: false` in `GET /v1/rwa/assets` is not in this list, so the
+address can still hold some of it.
+
+```bash
+curl --fail-with-body "$RWA_URL/v1/rwa/accounts/$HOLDER/positions" \
+  -H "Authorization: Bearer $LUMEUS_KEY"
+```
+
+## Supply and its parts
+
+`GET /v1/rwa/assets/{asset}/supply` adds up every unit that exists outside the issuer
+and says where the units are. The parts add up to `total`.
+
+```json
+{
+  "supply": {
+    "total": {"amount": "11169087.7284444", "amount_raw": "111690877284444", "status": "known", "source": "chain"},
+    "parts": {
+      "accounts": {"amount": "10104528.3955662", "status": "known"},
+      "contracts_live": {"amount": "1063554.9447811", "status": "known"},
+      "contracts_expired": {"amount": "0.0000000", "status": "known"},
+      "contracts_evicted": {"amount": "135.2582575", "status": "known"},
+      "liquidity_pools": {"amount": "869.0343970", "status": "known"},
+      "claimable_balances": {"amount": "0.0954426", "status": "known"},
+      "escrow": {"amount": "0.0000000", "status": "known"}
+    },
+    "cross_check": {"method": "mints_minus_burns", "status": "matched", "difference_raw": "0"},
+    "holder_count": 326
+  }
+}
+```
+
+| Part | Units that are |
+| --- | --- |
+| `accounts` | In trustlines of accounts |
+| `contracts_live`, `contracts_expired`, `contracts_evicted` | In contract storage. `held_by_accounts` gives the share that belongs to accounts |
+| `liquidity_pools` | In Stellar's built-in trading pools |
+| `claimable_balances` | Sent, and waiting for the receiver to claim them |
+| `escrow` | Set aside by a token contract until a redemption is done |
+
+- A part is `not_applicable` when the asset cannot have such units: a contract
+  token has no trustlines, for example.
+- One unknown part makes `total` unknown. See [accuracy](/rwa/accuracy#unknown-is-not-zero).
+- When a row of a holder is [missing](/rwa/accuracy#when-a-row-of-a-holder-is-missing),
+  every part, `total` and `holder_count` are `unknown` from that ledger on.
+- `held_by` counts who holds the units: accounts, contracts, pools and claimable
+  balances. `holder_count` is accounts plus contracts.
+- `cross_check` compares the units with all issuance and redemption since our
+  records begin. Units that the [network itself created](#supply-over-time-issuance-and-redemption) count too.
+- `contract_reported` is the total that the token contract itself states, or
+  `null`. We show it beside our number and never mix the two.
+
+### Archived balances
+
+Contract storage on Stellar has a paid lifetime. When it ends, a balance first
+is `expired`, and then `evicted` when the network moves it to its archive. The
+units still exist and still belong to the holder, who can bring the balance
+back. That is why they are part of the supply.
+
+## Supply over time, issuance and redemption
+
+```bash
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/supply/history" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'interval=day'
+
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/lifecycle" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'kind=mint'
+```
+
+`supply/history` gives one point per `hour`, `day` or `week`: the last recorded
+ledger of each. `lifecycle` lists the events that create, destroy or force
+units:
+
+```json
+{
+  "_embedded": {
+    "records": [
+      {
+        "id": "pubnet:66143308:re:293:0:1:mint",
+        "kind": "mint",
+        "amount": {"amount": "47.0307170", "amount_raw": "470307170", "status": "known", "source": "chain"},
+        "from": null,
+        "to": "GAIGRXLJKT6OAYYYZFBW2MY2S6D7QYSZCMBQTMS3QLLYNZV7MZMZUIE2",
+        "kind_confirmed": true,
+        "transaction_hash": "03c351978a2e60661cbf064c251b1edb759e71212f0ec16149842835f8099196",
+        "operation_index": 1, "ledger": 66143308, "closed_at": "2026-12-23T06:39:09Z"
+      }
+    ]
+  }
+}
+```
+
+| `kind` | Meaning |
+| --- | --- |
+| `mint`, `burn` | Units were created or destroyed |
+| `clawback` | The issuer took units back |
+| `forced_transfer` | Units were moved by someone with that right, not by the holder |
+| `redeem_request`, `redeem_done`, `redeem_canceled` | Steps of a redemption, for tokens that record them |
+
+A `mint` is not always an order of the issuer. When Stellar moved to protocol 23, the
+network restored some archived balances with a wrong value, and so created units
+itself ([CAP-76](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0076.md)).
+In our records that is one event: 43,985.1875316 USTRY in ledger 58774376. It has
+`kind_confirmed: false`, and its units count in the supply like all others. In the
+`cross_check` of a signed [audit report](/rwa/exports), `minted_by_network_raw` and
+`burned_by_network_raw` say how much of the minted and burned units the network made.
+
+`kind_confirmed: false` means that the event alone does not prove the kind:
+
+- somebody may have forced a burn or a transfer that looks ordinary,
+- the code of the contract that reports the event is not verified, or
+- the network itself created or destroyed the units. In an export, `method` is then
+  `cap-0076/1`.
+
+A token contract can report a transfer that moved nothing. Where the code of a token is
+known to do that, we compare each reported transfer with the balance of the receiver. A
+transfer without any change of it is not in the history. When the balance changed by
+another amount, the transfer has `kind_confirmed: false`.
+
+Both histories take `from_ledger`,
+`to_ledger`, `order` (`desc` or `asc`), `limit` and `cursor`.
+
+## Credits and errors
+
+On Mainnet, `/holders` and the histories cost 25 credits per started 100
+records, `/supply` costs 25, one holder 10, and `/positions` 10 per started 100
+records.
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| `402` | `history_out_of_plan` | Free reads the last 30 days. The message names the first ledger you can ask |
+| `404` | `asset_not_covered` | The asset is registered, but its holders are not recorded, or no longer |
+| `409` | `history_unavailable` | The date is outside our records. The message names the range |
+| `503` | `data_stale` | Our newest data is more than one hour old. Ask for a past ledger; the message names the newest |
+| `503` | `unavailable`, `query_timeout` | Wait `Retry-After` seconds and ask again |
+
+[Errors](/guides/errors) lists the codes that every route can return.
+
+## Next
+
+- [Holder list on a date](/rwa/holder-list): for a record date, a payout or an audit.
+- [Accuracy](/rwa/accuracy): coverage, comparisons and unknown amounts.
+- [Exports and reports](/rwa/exports): the whole list as a file.

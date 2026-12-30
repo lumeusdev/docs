@@ -1,0 +1,165 @@
+---
+title: How payments are matched
+description: Which transfers count, which do not, and how to assign one by hand.
+---
+
+A transfer counts for a payment when three things fit: it goes to the **address**, carries the
+**reference** and is in the **token** that you asked for. The amount does not have to fit: it decides the
+[status](/payments/statuses), not the match. A transfer counts for one payment only.
+
+## Rules for references
+
+- A muxed ID in the transfer wins over the memo of the transaction.
+- The ID `42` as a memo and the muxed ID `42` are the same reference. Some wallets turn one into the other,
+  and it still fits.
+- A memo **text** `"42"` is not the memo **ID** `42`. Such money is unmatched with the reason
+  `wrong_memo_type`.
+- Only one open payment can have the same address, reference and token. A second one answers
+  `409 conflict` and names the first. When the first is closed (no longer `waiting` or `partly_paid`), you can use the reference again, and new money
+  goes to the newest payment. It is safer never to use one again: somebody who pays an old invoice late
+  would pay the new one.
+
+## What counts
+
+| Counts | Does not count |
+| --- | --- |
+| A normal payment | A trade or an offer that is filled on the exchange of the network |
+| A payment that changes tokens on the way (*path payment*), with the amount that arrives, also when it goes through an offer of yours | Money that you take out of a liquidity pool |
+| XLM that creates your account | A transfer from the address to itself |
+| The XLM of an account that is merged into yours | A contract call in which your address also sends something, such as a swap. Exception: a transfer with a muxed ID |
+| A transfer or a mint by a token contract | A claimable balance that nobody has claimed |
+| Your own token that comes back to you as its issuer, by a payment or a direct call of `transfer` | Your own token that is destroyed with `burn`, or that comes back inside a call of another contract: the network does not say that it was sent to you |
+
+Only transactions that succeeded count. Money counts from `counts_from_ledger`, the ledger after the
+newest one that Lumeus had read when you created the payment. So create the payment first and show the
+address after that. If the payer was faster, the money is unmatched, and you can
+[assign it by hand](#assign-a-payment-by-hand), as long as Lumeus already watched the address. If it is your first payment on that address, Lumeus did not see the
+earlier money: it is in no list and cannot be assigned.
+
+Lumeus watches an address from the first payment that you create for it until 90 days after the latest `expires_at` of its payments.
+If you cancelled all payments of an address and none of them ever got money, for example because the address was
+wrong, the watch ends 7 days after the last cancel. **Money that comes after these 7 days is not seen: it is in no list and cannot be
+assigned.** A new payment on the address makes the watch as long as usual again. With more than 1,000 payments on the address the 90
+days stay.
+
+## Claimable balances
+
+A sender can put money aside for you instead of sending it, for example because your account has no trustline
+for the token yet. Stellar calls this a *claimable balance*. It is not yours until you claim it with your
+wallet, and the sender can set a time limit for that.
+
+Lumeus shows one with the right reference in the `claimable` list of the payment. The status does not
+change. When you claim it, it moves to `payments` and counts, with the time of the claim. So claim it before
+`expires_at`. One whose reference fits no payment shows up in the unmatched payments, but only after you claim it.
+
+## Unmatched payments
+
+Money that came to a watched address and fits no payment goes into a list of its own.
+
+Set these once in your terminal. Create the key at [app.lumeus.dev](https://app.lumeus.dev), and take the
+payment ID from [your first tracked payment](/payments/quickstart):
+
+```bash
+export LUMEUS_API_KEY='paste-your-lum_test_-key'
+export LUMEUS_URL='https://api-testnet.lumeus.dev'
+export PAYMENT_ID='paste-your-payment-id'
+```
+
+Then read the list:
+
+{/* not-run: needs your payments */}
+```bash
+curl --fail-with-body -sS "$LUMEUS_URL/v1/payments/unmatched" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+```json Response (200, example values)
+{
+  "read_view": {
+    "network": "testnet",
+    "as_of_ledger": 6494539,
+    "as_of_closed_at": "2026-12-28T22:19:16Z"
+  },
+  "limit": 20,
+  "_links": {
+    "self": {
+      "href": "/v1/payments/unmatched"
+    }
+  },
+  "_embedded": {
+    "records": [
+      {
+        "event_id": "testnet:6494539:26",
+        "tx_hash": "3d85cfeaff997a59a483b0224d4aa3d9381c83dda396534fe91eb68253eb7375",
+        "ledger": 6494539,
+        "closed_at": "2026-12-28T22:19:16Z",
+        "address": "GBPOBSQMOBQBNE43WCGTX2YNDXIX2LJULDDVBGXENPWUJR65U4ADOQZ7",
+        "from": "GCUOETNGQUT6V4IGNH5JGAZPU77XGQOBC54NJF6DHU5QXMCOQXPJBZCL",
+        "token": "TS100:GAR6W7CU3LEJXPNY4YGEO7T22NRY3VIKQWF6L6NWL532GQVSN6BHJRBL",
+        "amount": "15.0000000",
+        "amount_raw": "150000000",
+        "reason": "no_reference"
+      }
+    ]
+  }
+}
+```
+
+| `reason` | What happened | What to do |
+| --- | --- | --- |
+| `no_reference` | The payer forgot the memo, or paid with a contract wallet, which [cannot send a memo](/payments/overview#the-reference) | Find the payment by amount, time and sender, ask the payer, and assign it |
+| `unknown_reference` | No payment has this reference: a typing mistake, or money for something else | The same |
+| `wrong_token` | The reference fits a payment, but the token is another one | It cannot be assigned to that payment. Look at the issuer: it may be a worthless token with a known name. Send it back or ignore it. If you accept the token, make a new payment for it and assign the money there |
+| `wrong_memo_type` | The memo fits, but as text instead of an ID, for example | Assign it to `likely_payment_id` |
+| `payment_cancelled` | It belongs to a payment that you cancelled | Send it back, or make a new payment and assign it there |
+| `unknown_claimable_balance` | You claimed a balance that was made before Lumeus watched your address, so its memo is not known | `from` shows the ID of the balance, not the sender. Look up who made the balance, find the payment by amount and sender, and assign it |
+| `also_sent` | Your address also sent money in the same contract call, for example in a swap, and the transfer has no muxed ID | Nothing if it was your own swap. If somebody paid you this way, assign it |
+
+`memo_type` and `memo` show the reference that came with the money. The type `other` is one that no payment can have,
+for example a memo text whose bytes are not text.
+
+With `wrong_token`, `wrong_memo_type` and `payment_cancelled`, `likely_payment_id` names the payment that was probably meant. You can filter
+with `address` and `reason`. The list goes back 90 days and holds up to 100,000 entries for a workspace on each network. When
+there are more, money in tokens that none of your payments asks for goes first, then the smallest amounts of the
+token with the most entries. The answer then says from which ledger on some are missing (`missing_from_ledger`),
+how many (`missing_count`), and how many of these had a token that one of your payments asks for
+(`missing_own_token_count`). If that is `0`, only money in other tokens is missing.
+These numbers do not go down again. Trades through an offer or a pool of yours
+are not listed.
+
+Anyone can send anything to a public address, so expect small amounts of unknown tokens here.
+
+## Assign a payment by hand
+
+Send the `event_id` from the list to the payment that it belongs to. To try it, create a payment, send the money
+without the memo (delete the `.addMemo` line in `pay.mjs`), and take the `event_id` of the new entry in the list:
+
+{/* not-run: assigns a payment */}
+```bash
+curl --fail-with-body -sS -X POST "$LUMEUS_URL/v1/payments/$PAYMENT_ID/match" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"event_id": "testnet:6494539:26"}'
+```
+
+The answer is the payment with its new status. The entry in `payments` has `"matched_by_hand": true`. If you
+have a [webhook](/payments/statuses#get-a-webhook-for-every-change), it gets the change too.
+
+- Address and token must fit. The reference does not have to.
+- The time of the transfer decides whether it is late, not the time when you assign it. So an `expired`
+  payment can still become `paid`.
+- The same request again changes nothing, answers with the payment and costs a read, 5 credits.
+- You cannot undo it, so check the payment first.
+
+| Answer | `error` | Meaning |
+| --- | --- | --- |
+| `404 not_found` | `payment not found` | Wrong payment ID or the other network |
+| `404 not_found` | `event_id names no unmatched payment of this workspace` | Wrong event ID, older than 90 days, or dropped because the list was full |
+| `409 conflict` | `this event already counts for another payment` | It was already assigned |
+| `409 conflict` | `the event is for another address or token` | It does not fit this payment |
+| `409 conflict` | `a cancelled payment takes no money` | Make a new payment and assign it there |
+
+## Next
+
+- [Payment statuses](/payments/statuses): what to do after the match.
+- [Payment Tracking](/payments/overview): references, tokens and limits.

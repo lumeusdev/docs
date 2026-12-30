@@ -1,27 +1,28 @@
 ---
-title: Manage subscriptions
-description: List, pause, resume, update, rotate the signing key of and delete webhook subscriptions.
+title: Manage webhooks
+description: List, pause, resume, update and delete webhook endpoints, and rotate their signing keys.
 ---
 
-Use these requests to change a subscription after you create it: pause and
+Use these requests to change a webhook endpoint after you create it: pause and
 resume it, change its filters or target, rotate its signing key, or delete it.
-Every change is guarded by the subscription's version, so two changes made at
+The API calls an endpoint a *subscription*.
+Every change is guarded by the endpoint's version, so two changes made at
 the same time cannot silently overwrite each other.
 
 ```bash
-# Your Testnet webhook key and the subscription to work on
+# Your Testnet webhook key and the id of the endpoint to work on
 export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
-export WEBHOOKS_URL='https://webhooks-testnet.lumeus.dev'
+export WEBHOOKS_URL='https://api-testnet.lumeus.dev'
 export SUBSCRIPTION_ID='paste-your-subscription-id'
 ```
 
-The host selects the network; use `https://webhooks.lumeus.dev` and a Mainnet
-key for Mainnet subscriptions.
+The host selects the network; use `https://api.lumeus.dev` and a Mainnet
+key for Mainnet endpoints.
 
 ## List and read
 
 ```bash
-curl --fail-with-body -sS "$WEBHOOKS_URL/v1/subscriptions" \
+curl --fail-with-body -sS "$WEBHOOKS_URL/v1/webhooks" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY"
 ```
 
@@ -50,9 +51,9 @@ curl --fail-with-body -sS "$WEBHOOKS_URL/v1/subscriptions" \
 ```
 
 The list is newest first, up to 500 per page (`limit`, 1 to 500); pass
-`next_cursor` back as `cursor` for the next page. Deleted subscriptions are left
-out unless you pass `include_deleted=true`. `GET /v1/subscriptions/{id}`
-returns one subscription with its `ETag` header, plus `free_quota` on a Free
+`next_cursor` back as `cursor` for the next page. Deleted endpoints are left
+out unless you pass `include_deleted=true`. `GET /v1/webhooks/{id}`
+returns one endpoint with its `ETag` header, plus `free_quota` on a Free
 endpoint and `paid` (plan, endpoint limit and use, credits per delivery) on a
 paid one.
 
@@ -60,30 +61,77 @@ paid one.
 | --- | --- |
 | `active` | Matching and delivering |
 | `activating` | Created or resumed, not matching yet |
-| `paused_by_user` | You paused it |
-| `paused_by_funding` | The Free daily quota or the plan's monthly credits are used up, or the plan no longer includes the endpoint |
+| `paused_by_user` | You paused it, or it was [paused automatically](#automatic-pauses) because its receiver kept failing |
+| `paused_by_funding` | The Free daily quota is used up, on Mainnet the plan's monthly credits are used up, or the plan no longer includes the endpoint (see [automatic pauses](#automatic-pauses)) |
 | `deleted` | Deleted. It never delivers again and is kept for reference for at least 90 days |
+
+### See how long events wait
+
+Both answers have `oldest_waiting_at` while events wait: the time when the oldest of them was queued. When
+everything has arrived, the field is absent. To notice a slow or broken receiver, ask once a minute and
+raise an alarm when this time is more than a few minutes ago:
+
+```bash
+curl --fail-with-body -sS "$WEBHOOKS_URL/v1/webhooks" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  | jq -r '.subscriptions[] | select(.oldest_waiting_at) | "\(.id) \(.oldest_waiting_at)"'
+```
+
+Events are sent in order, so the oldest one holds up all others. When its last try failed, the endpoint says how:
+
+```json
+{
+  "id": "6f0f2f7e-0d2a-4b53-9f0e-6a3f0f6f2f11",
+  "effective_state": "active",
+  "oldest_waiting_at": "2026-12-29T14:02:11Z",
+  "oldest_waiting_response_code": 503,
+  "oldest_waiting_error": "non-2xx response: 503",
+  "last_delivered_at": "2026-12-29T13:40:05Z",
+  "last_failed_at": "2026-12-29T14:01:48Z"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `oldest_waiting_error` | Why your receiver failed at the last try. It is one of the fixed texts of `last_error` in the [list of deliveries](/webhooks/recovery) |
+| `oldest_waiting_response_code` | The status that your receiver answered. Absent when no answer came, for example after a timeout |
+| `last_delivered_at` | When the newest event that arrived did |
+| `last_failed_at` | When the newest event was given up after its last try. Send it again with a [redelivery](/webhooks/recovery) |
+
+`effective_state` stays `active` meanwhile: the endpoint still matches events and tries to deliver them.
+
+| An event | Counts as waiting |
+| --- | --- |
+| Queued, or being sent at this moment | Yes |
+| Between two attempts, however far away the next one is | Yes |
+| Queued before you paused the endpoint | Yes, until you resume and it arrives |
+| Held because the monthly credits are used up | Yes |
+| Being sent again after your request | Yes, from the time it was queued again |
+| Delivered, failed for good or cancelled | No. After a change with `cancel_old`, the cancelled ones can count for about a minute |
+| In a [coverage gap](/webhooks/recovery) | No, it was never queued |
+| A test delivery | No |
 
 ## Version and request headers
 
-Every change (`PATCH`, `DELETE`, key rotation, tests and replays) needs two
-headers:
+Every change (`PATCH`, `DELETE`, key rotation and tests) needs the two headers
+below. For a change of the [address list](#watch-a-list-of-addresses), `If-Match`
+is optional and no `Idempotency-Key` is needed.
 
 | Header | Rule |
 | --- | --- |
-| `If-Match` | The current `ETag` from `GET /v1/subscriptions/{id}`, such as `"3"`. The weak form `W/"3"` that some proxies return is accepted. Missing: `428`. Out of date: `412` |
+| `If-Match` | The current `ETag` from `GET /v1/webhooks/{id}`, such as `"3"`. The weak form `W/"3"` that some proxies return is accepted. Missing: `428`. Out of date: `412` |
 | `Idempotency-Key` | 1 to 128 characters, new for each intended change. Missing: `400`. The examples use `uuidgen`; on Linux without it, use `cat /proc/sys/kernel/random/uuid` |
 
 Retrying with the same key, ETag and body returns the original result without
 applying the change twice. Reusing a key with a different body returns `409`.
-After a `412`, read the subscription again and decide whether your change still
+After a `412`, read the endpoint again and decide whether your change still
 applies.
 
 This shell function reads the current ETag; the examples below use it:
 
 ```bash
 etag() {
-  curl --fail-with-body -sS -o /dev/null -D - "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+  curl --fail-with-body -sS -o /dev/null -D - "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
     -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
     | awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }'
 }
@@ -93,7 +141,7 @@ etag  # prints the current ETag, such as "3"
 ## Pause or resume
 
 ```bash
-curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $(etag)" \
   -H "Idempotency-Key: $(uuidgen)" \
@@ -115,10 +163,10 @@ curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION
 ```
 
 <Warning>
-Pausing **drops** the events that match while the subscription is paused. They
+Pausing **drops** the events that match while the endpoint is paused. They
 are not delivered after you resume: every ledger closed while paused is
 recorded as a `paused_by_user` [coverage gap](/webhooks/recovery). Read those
-ledgers from the [Activity API](/activity/history) after you resume.
+ledgers from the [History API](/history/accounts) after you resume.
 </Warning>
 
 Deliveries that were already queued before the pause wait and are sent after
@@ -127,11 +175,25 @@ reach your receiver. `state` takes only `active` or `paused` (anything else
 returns `400`; use `DELETE` to remove an endpoint). Send `{"state":"active"}` to resume; matching restarts at
 the current ledger.
 
+## Automatic pauses
+
+An endpoint is paused for you in two cases. `desired_state` becomes `paused` and
+`version` goes up by one.
+
+| Cause | `effective_state` | [Gap](/webhooks/recovery) reason | How to resume |
+| --- | --- | --- | --- |
+| At least 50 deliveries in a row ended `dead`, over at least 24 hours without one success | `paused_by_user` | `delivery_failures` | Fix the receiver, [send a test event](/webhooks/receive#test-deliveries), then send `{"state":"active"}` |
+| The organization moved to a plan with fewer endpoints or watched addresses. The newest endpoints are paused until the rest fit | `paused_by_funding` | `plan_not_entitled` | Upgrade, or pause or delete another endpoint, then send `{"state":"active"}` |
+
+Queued deliveries wait and are sent after you resume, like after your own pause.
+Resuming more endpoints than the plan includes returns `403`; resuming more
+watched addresses than it includes returns `402` (`plan_upgrade_required`).
+
 ## Update filters or the target
 
 PATCH only the fields you change. Omitted or `null` fields keep their value, an
 empty string clears a filter (`"asset": ""`), and `"event_types": []` widens
-the subscription to every decoded event type.
+the endpoint to every decoded event type.
 
 `pending_policy` decides what happens to deliveries already queued under the
 old target or filters:
@@ -139,26 +201,26 @@ old target or filters:
 | `pending_policy` | Queued deliveries |
 | --- | --- |
 | `drain_old` | Are still sent, to the old target with the old filters' events |
-| `cancel_old` | Are cancelled if not yet attempted (never charged). An attempt in flight may finish |
+| `cancel_old` | Are cancelled and never charged. A request that is on its way at that moment can still arrive, at most 10 seconds later |
 
 | Change | `pending_policy` |
 | --- | --- |
 | `target_url` | Required. Without it: `400` |
-| `account`, `asset`, `contract_addr` or `event_types` only | Optional, default `drain_old` |
+| `account`, `asset`, `contract_addr`, `event_types`, `min_amount_raw`, `max_amount_raw` or `direction` only | Optional, default `drain_old` |
+| Neither (for example only `name` or `state`) | Not allowed: `400` |
 
 A filter change must leave the endpoint at least one of `addresses`,
 `account`, `asset` and `contract_addr` (otherwise `402`
-`plan_upgrade_required`, except on
-Enterprise). Endpoints created without any of them before this rule keep
-working, and you can still rename, retarget, pause, resume or delete them.
-| Neither (for example only `name` or `state`) | Not allowed: `400` |
+`plan_upgrade_required`, except on Enterprise). An older endpoint without any of
+them keeps working, and you can still rename, retarget, pause, resume or delete
+it.
 
 Move to a new receiver and drop what is queued for the old one:
 
 ```bash
 export NEW_RECEIVER_URL='https://hooks.example.com/lumeus'
 
-curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $(etag)" \
   -H "Idempotency-Key: $(uuidgen)" \
@@ -170,7 +232,7 @@ curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION
 Receive mints and burns as well as transfers (queued deliveries drain):
 
 ```bash
-curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $(etag)" \
   -H "Idempotency-Key: $(uuidgen)" \
@@ -178,8 +240,8 @@ curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION
   --data '{"event_types":["transfer","mint","burn"]}'
 ```
 
-The new configuration applies from the ledger after the returned
-`effective_checkpoint`. New filters are validated as on create: invalid values
+`effective_checkpoint` in the answer is the last ledger under the old configuration.
+The new one applies from the next ledger on. New filters are validated as on create: invalid values
 return `400`, and likely typos in `event_types` add a `warnings` array. A PATCH
 that changes nothing, such as pausing a paused endpoint, returns `200` with the
 same version and stores nothing; an empty body returns `400`.
@@ -193,7 +255,7 @@ go. The endpoint keeps its ID, signing secret and delivery history.
 ```bash
 export NEW_USER='GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR'
 
-curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/addresses" \
+curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID/addresses" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H 'Content-Type: application/json' \
   --data "$(jq -n --arg user "$NEW_USER" '{add:[$user]}')"
@@ -202,13 +264,16 @@ curl --fail-with-body -sS -X PATCH "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION
 The response holds the endpoint with its sorted `addresses` list,
 `address_count`, and how many entries were `added` and `removed`.
 
-- `PATCH /v1/subscriptions/{id}/addresses` takes `add` and `remove` lists
+- `PATCH /v1/webhooks/{id}/addresses` takes `add` and `remove` lists
   (each up to 1,000 addresses; `remove` applies first). Adding an address that
   is already watched, or removing one that is not, changes nothing, so retries
   and concurrent requests are safe without `If-Match` or `Idempotency-Key`.
-- `PUT /v1/subscriptions/{id}/addresses` with `{"addresses": [...]}` replaces
+- `PUT /v1/webhooks/{id}/addresses` with `{"addresses": [...]}` replaces
   the whole list. Send `If-Match` with the ETag if another process may edit
   the list at the same time (`412` when it changed).
+- An endpoint that you created with `account` keeps watching that address beside the
+  list, and it counts as one more address. To end that, send
+  `PATCH /v1/webhooks/{id}` with `{"account": ""}` after you have added the list.
 - A change applies from the next ledger; deliveries already queued still go
   out. The response's ETag carries the new version.
 - Limits: `409` when the endpoint would watch more than 1,000 addresses, and
@@ -217,13 +282,13 @@ The response holds the endpoint with its sorted `addresses` list,
   no `asset` or `contract_addr` returns `402` (`plan_upgrade_required`) unless
   your plan is Enterprise.
 
-`GET /v1/subscriptions/{id}` returns the full list; `GET /v1/subscriptions`
+`GET /v1/webhooks/{id}` returns the full list; `GET /v1/webhooks`
 returns only `address_count` for each endpoint.
 
 ## Rotate a signing key
 
 ```bash
-curl --fail-with-body -sS -X POST "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/signing-key/rotate" \
+curl --fail-with-body -sS -X POST "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID/signing-key/rotate" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $(etag)" \
   -H "Idempotency-Key: $(uuidgen)"
@@ -248,7 +313,7 @@ returns `409`. To end the overlap early, after your receiver uses the new
 secret:
 
 ```bash
-curl --fail-with-body -sS -X POST "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID/signing-key/revoke-previous" \
+curl --fail-with-body -sS -X POST "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID/signing-key/revoke-previous" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $(etag)" \
   -H "Idempotency-Key: $(uuidgen)"
@@ -260,7 +325,7 @@ and changes nothing.
 ## Delete
 
 ```bash
-curl --fail-with-body -sS -X DELETE "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTION_ID" \
+curl --fail-with-body -sS -X DELETE "$WEBHOOKS_URL/v1/webhooks/$SUBSCRIPTION_ID" \
   -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
   -H "If-Match: $(etag)" \
   -H "Idempotency-Key: $(uuidgen)"
@@ -268,12 +333,12 @@ curl --fail-with-body -sS -X DELETE "$WEBHOOKS_URL/v1/subscriptions/$SUBSCRIPTIO
 
 Deleting is final. It returns `200` with `effective_state: "deleted"` and:
 
-- cancels deliveries not yet attempted (they are never charged);
+- cancels the deliveries that still wait, also for a next try (they are never charged);
 - deletes the endpoint's test history;
 - removes its signing secrets;
 - frees its place under your plan's endpoint count (or your Free endpoint).
 
-`GET /v1/subscriptions/{id}` still returns the deleted subscription, and a later
+`GET /v1/webhooks/{id}` still returns the deleted endpoint, and a later
 change returns `410`.
 
 ## Webhook keys
@@ -283,12 +348,18 @@ change returns `410`.
 
 | Request | Does |
 | --- | --- |
-| `POST /v1/keys` | Creates a key. Body `{"name": "...", "expires_at": "..."}`, both optional; `expires_at` is one minute to five years ahead. The secret is shown once |
-| `GET /v1/keys` | Lists keys with their `prefix`, never the secret |
-| `DELETE /v1/keys/{id}` | Revokes a key at once |
+| `POST /v1/webhooks/keys` | Creates a key. Body `{"name": "...", "expires_at": "..."}`, both optional; `expires_at` is one minute to five years ahead. The secret is shown once |
+| `GET /v1/webhooks/keys` | Lists keys with their `prefix`, never the secret |
+| `DELETE /v1/webhooks/keys/{id}` | Revokes a key at once |
 
 An organization holds at most 20 active keys per network; past that, create
-returns `409`.
+returns `409`. A key that you create with another `whk_` key ends with it: at the
+same time at the latest, and at once when that key is revoked. Keys from the
+dashboard stand alone.
+
+A `whk_` key cannot create, read, change or test an endpoint for
+[`payment.updated`](/payments/statuses#get-a-webhook-for-every-change): the answer is
+`403`. In a list it sees only the `id` and state of such an endpoint.
 
 ## Limits
 
@@ -297,7 +368,8 @@ returns `409`.
 | Reads | 120 per minute |
 | Creates and updates | 30 per minute |
 | Pause, delete, signing-key rotation and revocation | 30 per minute, counted separately so you can always stop an endpoint or replace a key, plus 5 more each minute that other organizations' traffic never uses up |
-| Test deliveries | 12 per hour |
+| Test deliveries | 12 per hour; repeating one with the same `Idempotency-Key` counts as a read |
+| Requests of one HTTP method, invalid ones included | 600 per minute |
 | Concurrent management requests | 8 |
 
 Each organization also keeps the results of its last 90 days of changes, up to

@@ -1,56 +1,77 @@
 ---
-title: Health checks
-description: Check service liveness and whether chain data is current.
+title: Status
+description: One request that says for every product whether it is up to date.
 ---
 
-Use these routes to check whether a Lumeus API is up and its data is current,
-for example in a status page or before a batch job. All four API hosts (Activity,
-Assets, Webhooks and RPC) serve them on both networks, without authentication
-and without charge.
+`GET /v1/status` says for every Lumeus product on a network whether it is up to
+date. Call it when requests fail, before a batch job, or to feed your own
+monitoring. It needs no key and costs no credits, and a web page of any origin can
+read it.
+
+```bash
+curl --fail-with-body https://api-testnet.lumeus.dev/v1/status
+```
+
+```json Response (example)
+{
+  "network": "testnet",
+  "checked_at": "2026-12-28T17:00:00Z",
+  "status": "degraded",
+  "products": [
+    { "name": "history", "status": "operational", "ledger": 5950000, "lag_ledgers": 1 },
+    { "name": "tokens", "status": "degraded", "ledger": 5949200, "lag_ledgers": 801 },
+    { "name": "rpc", "status": "operational", "ledger": 5950001, "lag_ledgers": null }
+  ]
+}
+```
+
+For Mainnet, ask `https://api.lumeus.dev/v1/status`.
+
+| Field | Meaning |
+| --- | --- |
+| `network` | `testnet` or `mainnet`: the network of the host |
+| `checked_at` | When the products were last checked; `null` before the first check |
+| `status` | The status that all products share, else `degraded` |
+| `products[].name` | `history`, `tokens` (the Token API and the Wallet API), `webhooks`, `streams`, `payments`, `rwa` or `rpc` |
+| `products[].ledger` | The newest ledger that the product has. A ledger is a block of transactions; Stellar closes one about every five seconds |
+| `products[].lag_ledgers` | How many ledgers the product is behind the network. It can be below 0 when the product saw a ledger first |
+
+`ledger` and `lag_ledgers` are `null` when the product does not report them.
+
+## What each status means
+
+| Status | Meaning | What your app should do |
+| --- | --- | --- |
+| `operational` | The product is up to date | Nothing |
+| `degraded` | It answers, but says that it is not ready: it is behind the network, or a part that it needs is missing | Expect older data or `503` answers. Wait before you act on the newest ledgers |
+| `down` | It gives no valid answer | Pause your requests and check again later |
+| `unknown` | It was not checked in the last 60 seconds | Do not read it as up or down. Rely on the answers to your own requests |
+
+- **Read `status`, not the HTTP status.** The answer is `200` even when a product is
+  down.
+- **Do not ask before every request.** The products are checked every 10 seconds, so
+  asking more often shows nothing new. Send your request and handle its
+  [errors](/guides/errors#retry-policy).
+- **Keep your place.** After an outage, continue from your saved cursor. Do not
+  replace missing data with an empty successful result.
+
+The status describes the last check. It is not an uptime guarantee.
+
+Webhooks can be `operational` while your own endpoint fails. If events stop
+arriving, look at its [deliveries and coverage](/webhooks/recovery).
+
+## Health routes of one host
+
+The API host answers `/healthz` and `/readyz` for the History API only, and the RPC
+host answers them for RPC. Use them when a tool, such as a load balancer, needs an
+HTTP status instead of JSON. They need no key and cost no credits.
 
 | Route | Response | What it checks |
 | --- | --- | --- |
-| `GET /healthz` | `200` | The serving process and its database |
-| `GET /readyz` | `200 {"ready":true}` | Dependencies are reachable and data is current |
-| `GET /readyz` | `503 {"ready":false}` with `Retry-After: 5` | A dependency is unavailable or the API is catching up |
+| `GET /healthz` | `200` | The service and its database |
+| `GET /readyz` | `200` with `"ready": true` | The service can work and its data is current |
+| `GET /readyz` | `503` with `"ready": false` and `Retry-After: 5` | Something it needs is unavailable, or it is catching up |
 
 ```bash
-for host in api-testnet assets-testnet webhooks-testnet rpc-testnet; do
-  printf '%s ' "$host"
-  curl --silent "https://$host.lumeus.dev/readyz"
-done
+curl https://rpc-testnet.lumeus.dev/readyz
 ```
-
-```text Output
-api-testnet {"ready":true}
-assets-testnet {"ready":true}
-webhooks-testnet {"ready":true}
-rpc-testnet {"ready":true}
-```
-
-Readiness is cached for five seconds. Liveness can stay healthy while readiness
-fails.
-
-## What "current" means
-
-Every host requires a healthy Stellar RPC node whose latest ledger closed within
-the last 90 seconds. Each API then adds its own check:
-
-| API | Ready when |
-| --- | --- |
-| Activity | Ingestion is within 12 ledgers of the tip, updated in the last 90 seconds, and everything ingested is published to reads |
-| Assets | The balance index is within 60 ledgers of the tip (about 5 minutes) |
-| Webhooks | Ingestion is within 12 ledgers of the tip, updated in the last 90 seconds, billing is reachable and endpoints can be created on that network |
-| RPC | The node check above |
-
-Webhooks readiness does not check your receiver. If callbacks stop arriving,
-inspect the subscription's deliveries and coverage.
-
-## When readiness fails
-
-Back off for `Retry-After` and keep your saved pagination state. Do not replace
-missing data with an empty successful result.
-
-After an outage, ingestion resumes from where it stopped and publishes ledgers
-in order, so catch-up can take a while. Keep your saved generation and cursor
-unless the API reports a generation change (`409 generation_changed`).

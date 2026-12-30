@@ -2,7 +2,7 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "aspen",
   "name": "Lumeus",
-  "description": "Stellar Activity API, Assets API, webhooks and RPC documentation.",
+  "description": "Stellar data platform documentation: History, Token, Wallet, Webhooks, Streams, Payment Tracking, RWA and RPC.",
   "colors": {
     "primary": "#9A5410",
     "light": "#F0AE43",
@@ -86,6 +86,7 @@
             "group": "Get started",
             "pages": [
               "index",
+              "guides/choose",
               "quickstart",
               "guides/authentication",
               "guides/browser-keys",
@@ -94,40 +95,86 @@
             ]
           },
           {
-            "group": "Activity API",
+            "group": "History API",
             "icon": "list-filter",
             "pages": [
-              "activity/overview",
-              "activity/history",
-              "activity/pagination",
-              "activity/events",
-              "activity/tokens",
-              "activity/contract-events"
+              "history/overview",
+              "history/accounts",
+              "history/changes",
+              "history/pagination",
+              "history/events",
+              "history/tokens",
+              "history/contract-events"
             ]
           },
           {
-            "group": "Assets API",
+            "group": "Token API",
             "icon": "coins",
             "pages": [
-              "assets-api/overview",
-              "assets-api/holdings",
-              "assets-api/holders",
-              "assets-api/registry",
-              "assets-api/accuracy",
-              "assets-api/account-state",
-              "assets-api/snapshots"
+              "tokens/overview",
+              "tokens/registry",
+              "tokens/holders",
+              "tokens/accuracy",
+              "tokens/snapshots"
+            ]
+          },
+          {
+            "group": "Wallet API",
+            "icon": "wallet",
+            "pages": [
+              "wallets/overview",
+              "wallets/balances",
+              "wallets/account-state",
+              "wallets/names"
             ]
           },
           {
             "group": "Webhooks",
             "icon": "webhook",
             "pages": [
-              "webhooks/quickstart",
               "webhooks/overview",
+              "webhooks/quickstart",
               "webhooks/receive",
               "webhooks/balance-events",
+              "webhooks/rwa-events",
               "webhooks/lifecycle",
               "webhooks/recovery"
+            ]
+          },
+          {
+            "group": "Streams",
+            "icon": "radio-tower",
+            "pages": [
+              "streams/overview",
+              "streams/quickstart",
+              "streams/reconnect"
+            ]
+          },
+          {
+            "group": "Payment Tracking",
+            "icon": "receipt",
+            "pages": [
+              "payments/overview",
+              "payments/quickstart",
+              "payments/statuses",
+              "payments/matching"
+            ]
+          },
+          {
+            "group": "RWA API",
+            "icon": "landmark",
+            "pages": [
+              "rwa/overview",
+              "rwa/quickstart",
+              "rwa/assets",
+              "rwa/holders-supply",
+              "rwa/holder-list",
+              "rwa/permissions",
+              "rwa/transfer-checks",
+              "rwa/exports",
+              "rwa/verify-report",
+              "rwa/accuracy",
+              "rwa/corrections"
             ]
           },
           {
@@ -153,7 +200,8 @@
             "group": "Advanced",
             "icon": "settings-2",
             "pages": [
-              "guides/idempotency"
+              "guides/idempotency",
+              "guides/migration"
             ]
           }
         ]
@@ -173,7 +221,8 @@
               "recipes/watch-contract",
               "recipes/airdrop-snapshot",
               "recipes/rpc-events",
-              "recipes/balance-alerts"
+              "recipes/balance-alerts",
+              "recipes/credit-deposits"
             ]
           }
         ]
@@ -183,30 +232,22 @@
         "icon": "square-code",
         "groups": [
           {
-            "group": "Activity API",
+            "group": "History API",
             "openapi": {
               "source": "/api-reference/activity.json",
-              "directory": "reference/activity"
+              "directory": "reference/history"
             },
             "pages": [
               {
                 "group": "Queries",
                 "pages": [
-                  "GET /accounts/{id}/activity",
-                  "GET /accounts/{id}/contract-events",
-                  "GET /assets/{asset}/activity",
-                  "GET /contracts/{id}/activity",
-                  "GET /transactions/{hash}/activity",
-                  "GET /activity",
-                  "GET /transactions/{hash}"
-                ]
-              },
-              {
-                "group": "Results",
-                "expanded": false,
-                "pages": [
-                  "GET /operations/{id}",
-                  "GET /operations/{id}/result"
+                  "GET /v1/history/accounts/{address}",
+                  "GET /v1/history/accounts/{address}/contract-events",
+                  "GET /v1/history/accounts/{address}/changes",
+                  "GET /v1/history/tokens/{token}",
+                  "GET /v1/history/contracts/{contract}",
+                  "GET /v1/history/transactions/{hash}/events",
+                  "GET /v1/history/transactions/{hash}"
                 ]
               },
               {
@@ -220,42 +261,27 @@
             ]
           },
           {
-            "group": "Assets API",
+            "group": "Token API",
             "openapi": {
               "source": "/api-reference/assets.json",
-              "directory": "reference/assets"
+              "directory": "reference/tokens"
             },
             "pages": [
               {
-                "group": "Holdings",
-                "pages": [
-                  "GET /accounts/{address}/holdings"
-                ]
-              },
-              {
-                "group": "Account state",
-                "expanded": false,
-                "pages": [
-                  "GET /accounts/{address}/claimable-balances",
-                  "GET /accounts/{address}/offers",
-                  "GET /accounts/{address}/allowances"
-                ]
-              },
-              {
                 "group": "Tokens",
                 "pages": [
-                  "GET /assets",
-                  "GET /assets/{asset}",
-                  "GET /assets/{asset}/holders",
-                  "GET /assets/{asset}/holders/{address}"
+                  "GET /v1/tokens",
+                  "GET /v1/tokens/{token}",
+                  "GET /v1/tokens/{token}/holders",
+                  "GET /v1/tokens/{token}/holders/{address}"
                 ]
               },
               {
                 "group": "Snapshots",
                 "expanded": false,
                 "pages": [
-                  "POST /snapshots",
-                  "GET /snapshots/{id}"
+                  "POST /v1/snapshots",
+                  "GET /v1/snapshots/{id}"
                 ]
               },
               {
@@ -264,6 +290,27 @@
                 "pages": [
                   "GET /healthz",
                   "GET /readyz"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "Wallet API",
+            "openapi": {
+              "source": "/api-reference/assets.json",
+              "directory": "reference/wallets"
+            },
+            "pages": [
+              {
+                "group": "Wallets",
+                "pages": [
+                  "GET /v1/wallets/{address}",
+                  "GET /v1/wallets/{address}/balances",
+                  "GET /v1/wallets/{address}/claimable-balances",
+                  "GET /v1/wallets/{address}/offers",
+                  "GET /v1/wallets/{address}/allowances",
+                  "GET /v1/wallets",
+                  "GET /v1/wallets/resolve"
                 ]
               }
             ]
@@ -279,52 +326,50 @@
                 "group": "Subscriptions",
                 "expanded": false,
                 "pages": [
-                  "POST /v1/subscriptions",
-                  "GET /v1/subscriptions",
-                  "GET /v1/subscriptions/{id}",
-                  "PATCH /v1/subscriptions/{id}",
-                  "DELETE /v1/subscriptions/{id}",
-                  "PATCH /v1/subscriptions/{id}/addresses",
-                  "PUT /v1/subscriptions/{id}/addresses"
+                  "POST /v1/webhooks",
+                  "GET /v1/webhooks",
+                  "GET /v1/webhooks/{id}",
+                  "PATCH /v1/webhooks/{id}",
+                  "DELETE /v1/webhooks/{id}",
+                  "PATCH /v1/webhooks/{id}/addresses",
+                  "PUT /v1/webhooks/{id}/addresses"
                 ]
               },
               {
                 "group": "Deliveries",
                 "expanded": false,
                 "pages": [
-                  "GET /v1/subscriptions/{id}/coverage",
-                  "GET /v1/subscriptions/{id}/deliveries",
-                  "POST /v1/subscriptions/{id}/tests",
-                  "GET /v1/subscriptions/{id}/tests/{test}"
+                  "GET /v1/webhooks/{id}/coverage",
+                  "GET /v1/webhooks/{id}/deliveries",
+                  "POST /v1/webhooks/{id}/tests",
+                  "GET /v1/webhooks/{id}/tests/{test}"
                 ]
               },
               {
                 "group": "Replay",
                 "expanded": false,
                 "pages": [
-                  "POST /v1/subscriptions/{id}/replays/quote",
-                  "POST /v1/subscriptions/{id}/replays",
-                  "POST /v1/subscriptions/{id}/source-replays/quote",
-                  "POST /v1/subscriptions/{id}/source-replays",
-                  "GET /v1/subscriptions/{id}/replays/{job}",
-                  "DELETE /v1/subscriptions/{id}/replays/{job}"
+                  "POST /v1/webhooks/{id}/replays/quote",
+                  "POST /v1/webhooks/{id}/replays",
+                  "GET /v1/webhooks/{id}/replays/{job}",
+                  "DELETE /v1/webhooks/{id}/replays/{job}"
                 ]
               },
               {
                 "group": "Signing keys",
                 "expanded": false,
                 "pages": [
-                  "POST /v1/subscriptions/{id}/signing-key/rotate",
-                  "POST /v1/subscriptions/{id}/signing-key/revoke-previous"
+                  "POST /v1/webhooks/{id}/signing-key/rotate",
+                  "POST /v1/webhooks/{id}/signing-key/revoke-previous"
                 ]
               },
               {
                 "group": "Webhook keys",
                 "expanded": false,
                 "pages": [
-                  "POST /v1/keys",
-                  "GET /v1/keys",
-                  "DELETE /v1/keys/{id}"
+                  "POST /v1/webhooks/keys",
+                  "GET /v1/webhooks/keys",
+                  "DELETE /v1/webhooks/keys/{id}"
                 ]
               },
               {
@@ -333,6 +378,110 @@
                 "pages": [
                   "GET /healthz",
                   "GET /readyz"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "Streams",
+            "openapi": {
+              "source": "/api-reference/streams.json",
+              "directory": "reference/streams"
+            },
+            "pages": [
+              {
+                "group": "Events",
+                "pages": [
+                  "GET /v1/stream"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "Payment Tracking",
+            "openapi": {
+              "source": "/api-reference/payments.json",
+              "directory": "reference/payments"
+            },
+            "pages": [
+              {
+                "group": "Payments",
+                "pages": [
+                  "POST /v1/payments",
+                  "GET /v1/payments",
+                  "GET /v1/payments/{id}",
+                  "POST /v1/payments/{id}/cancel"
+                ]
+              },
+              {
+                "group": "Unmatched money",
+                "pages": [
+                  "GET /v1/payments/unmatched",
+                  "POST /v1/payments/{id}/match"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "RWA API",
+            "openapi": {
+              "source": "/api-reference/rwa.json",
+              "directory": "reference/rwa"
+            },
+            "pages": [
+              {
+                "group": "Registry",
+                "pages": [
+                  "GET /v1/rwa/assets",
+                  "GET /v1/rwa/assets/{asset}",
+                  "GET /v1/rwa/issuers",
+                  "GET /v1/rwa/issuers/{id}",
+                  "GET /v1/rwa/resolve",
+                  "GET /v1/rwa/assets/{asset}/coverage"
+                ]
+              },
+              {
+                "group": "Records",
+                "pages": [
+                  "GET /v1/rwa/assets/{asset}/holders",
+                  "GET /v1/rwa/assets/{asset}/holders/{address}",
+                  "GET /v1/rwa/assets/{asset}/holders/{address}/history",
+                  "GET /v1/rwa/accounts/{address}/positions",
+                  "GET /v1/rwa/assets/{asset}/supply",
+                  "GET /v1/rwa/assets/{asset}/supply/history",
+                  "GET /v1/rwa/assets/{asset}/lifecycle",
+                  "GET /v1/rwa/assets/{asset}/reconciliations"
+                ]
+              },
+              {
+                "group": "Controls",
+                "pages": [
+                  "GET /v1/rwa/assets/{asset}/controls",
+                  "GET /v1/rwa/assets/{asset}/controls/history",
+                  "GET /v1/rwa/assets/{asset}/permissions/{address}",
+                  "GET /v1/rwa/assets/{asset}/permission-changes",
+                  "POST /v1/rwa/assets/{asset}/transfer-checks"
+                ]
+              },
+              {
+                "group": "Jobs",
+                "pages": [
+                  "POST /v1/rwa/quotes",
+                  "POST /v1/rwa/exports",
+                  "POST /v1/rwa/reports",
+                  "GET /v1/rwa/jobs",
+                  "GET /v1/rwa/jobs/{id}",
+                  "DELETE /v1/rwa/jobs/{id}",
+                  "GET /v1/rwa/jobs/{id}/files/{n}",
+                  "DELETE /v1/rwa/jobs/{id}/files"
+                ]
+              },
+              {
+                "group": "Methods and corrections",
+                "expanded": false,
+                "pages": [
+                  "GET /v1/rwa/methods",
+                  "GET /v1/rwa/corrections"
                 ]
               }
             ]
@@ -348,14 +497,6 @@
                 "group": "JSON-RPC",
                 "pages": [
                   "POST /"
-                ]
-              },
-              {
-                "group": "Results",
-                "expanded": false,
-                "pages": [
-                  "GET /operations/{id}",
-                  "GET /operations/{id}/result"
                 ]
               },
               {
@@ -426,23 +567,18 @@
                 "expanded": false,
                 "pages": [
                   "GET /v1/plans",
-                  "GET /billing/status",
-                  "POST /billing/checkout",
-                  "POST /billing/card",
-                  "GET /billing/subscription",
-                  "POST /billing/portal",
-                  "POST /billing/purchases",
-                  "GET /billing/purchases/{id}"
+                  "GET /v1/billing/status",
+                  "POST /v1/billing/checkout",
+                  "POST /v1/billing/card",
+                  "GET /v1/billing/subscription",
+                  "POST /v1/billing/portal"
                 ]
               },
               {
-                "group": "Retired",
+                "group": "Status",
                 "expanded": false,
                 "pages": [
-                  "POST /billing/topup",
-                  "POST /billing/subscription",
-                  "POST /billing/subscription/preview",
-                  "POST /billing/subscription/resume"
+                  "GET /v1/status"
                 ]
               }
             ]
@@ -484,8 +620,28 @@
   },
   "redirects": [
     {
+      "source": "/reference/account/billing/get-a-purchase",
+      "destination": "/guides/billing"
+    },
+    {
+      "source": "/reference/account/billing/prepare-a-prepaid-purchase",
+      "destination": "/guides/billing"
+    },
+    {
+      "source": "/rwa",
+      "destination": "/rwa/overview"
+    },
+    {
+      "source": "/reference/rpc/results/get-rpc-operation-status",
+      "destination": "/guides/idempotency"
+    },
+    {
+      "source": "/reference/rpc/results/get-rpc-operation-result",
+      "destination": "/guides/idempotency"
+    },
+    {
       "source": "/products/activity-api",
-      "destination": "/activity/overview"
+      "destination": "/history/overview"
     },
     {
       "source": "/products/webhooks",
@@ -497,7 +653,7 @@
     },
     {
       "source": "/products/assets",
-      "destination": "/assets-api/overview"
+      "destination": "/tokens/overview"
     },
     {
       "source": "/guides/launch-status",
@@ -509,11 +665,11 @@
     },
     {
       "source": "/assets-api/limits",
-      "destination": "/guides/limits#assets-api"
+      "destination": "/guides/limits#token-and-wallet-api"
     },
     {
       "source": "/rpc/recovery",
-      "destination": "/guides/idempotency#recover-a-result"
+      "destination": "/guides/idempotency"
     },
     {
       "source": "/assets-api/webhooks",
@@ -521,7 +677,7 @@
     },
     {
       "source": "/reference/activity/result-recovery/retrieve-retained-result",
-      "destination": "/reference/activity/results/get-activity-operation-result"
+      "destination": "/guides/idempotency"
     },
     {
       "source": "/reference/activity/api-keys/rename-an-api-key",
@@ -549,7 +705,7 @@
     },
     {
       "source": "/reference/activity/usage-and-billing/open-the-billing-portal",
-      "destination": "/reference/account/billing/open-the-billing-portal"
+      "destination": "/reference/account/billing/open-stripe-for-a-plan-change-or-billing"
     },
     {
       "source": "/reference/activity/usage-and-billing/start-a-plan-subscription",
@@ -557,7 +713,7 @@
     },
     {
       "source": "/reference/activity/usage-and-billing/change-the-subscription-plan",
-      "destination": "/reference/account/billing/change-the-subscription-plan"
+      "destination": "/reference/account/billing/open-stripe-for-a-plan-change-or-billing"
     },
     {
       "source": "/reference/activity/usage-and-billing/get-payment-and-reconciliation-status",
@@ -565,31 +721,31 @@
     },
     {
       "source": "/reference/activity/usage-and-billing/prepare-a-versioned-purchase",
-      "destination": "/reference/account/billing/prepare-a-prepaid-purchase"
+      "destination": "/guides/billing"
     },
     {
       "source": "/reference/activity/usage-and-billing/recover-a-purchase",
-      "destination": "/reference/account/billing/get-a-purchase"
+      "destination": "/guides/billing"
     },
     {
       "source": "/reference/activity/usage-and-billing/legacy-purchase-route-retired",
-      "destination": "/reference/account/retired/retired-top-up-route"
+      "destination": "/guides/migration"
     },
     {
       "source": "/reference/activity/service-health/check-liveness",
-      "destination": "/reference/activity/health/check-activity-liveness"
+      "destination": "/reference/history/health/check-activity-liveness"
     },
     {
       "source": "/reference/activity/service-health/check-network-readiness",
-      "destination": "/reference/activity/health/check-activity-readiness"
+      "destination": "/reference/history/health/check-activity-readiness"
     },
     {
       "source": "/reference/assets/service-health/check-liveness",
-      "destination": "/reference/assets/health/check-assets-liveness"
+      "destination": "/reference/tokens/health/check-assets-liveness"
     },
     {
       "source": "/reference/assets/service-health/check-network-readiness",
-      "destination": "/reference/assets/health/check-assets-readiness"
+      "destination": "/reference/tokens/health/check-assets-readiness"
     },
     {
       "source": "/reference/webhooks/service-health/check-liveness",
@@ -609,7 +765,7 @@
     },
     {
       "source": "/reference/assets/snapshots/start-a-historical-snapshot-job",
-      "destination": "/reference/assets/snapshots/start-a-snapshot-job"
+      "destination": "/reference/tokens/snapshots/start-a-snapshot-job"
     },
     {
       "source": "/reference/webhooks/subscriptions/get-subscription-and-etag",
@@ -645,11 +801,11 @@
     },
     {
       "source": "/reference/webhooks/deliveries-and-recovery/quote-a-bounded-source-replay",
-      "destination": "/reference/webhooks/replay/quote-a-source-replay"
+      "destination": "/webhooks/recovery"
     },
     {
       "source": "/reference/webhooks/deliveries-and-recovery/start-a-bounded-source-replay",
-      "destination": "/reference/webhooks/replay/start-a-source-replay"
+      "destination": "/webhooks/recovery"
     },
     {
       "source": "/reference/webhooks/deliveries-and-recovery/cancel-pending-replay-work",
@@ -657,59 +813,59 @@
     },
     {
       "source": "/reference/rpc/result-recovery/retrieve-retained-result",
-      "destination": "/reference/rpc/results/get-rpc-operation-result"
+      "destination": "/guides/idempotency"
     },
     {
       "source": "/reference/activity/activity/read-account-activity",
-      "destination": "/reference/activity/queries/read-account-activity"
+      "destination": "/reference/history/queries/list-the-history-of-an-account"
     },
     {
       "source": "/reference/activity/activity/read-asset-activity",
-      "destination": "/reference/activity/queries/read-asset-activity"
+      "destination": "/reference/history/queries/list-the-history-of-a-token"
     },
     {
       "source": "/reference/activity/activity/read-contract-activity",
-      "destination": "/reference/activity/queries/read-contract-activity"
+      "destination": "/reference/history/queries/list-the-history-of-a-contract"
     },
     {
       "source": "/reference/activity/activity/read-transaction-activity",
-      "destination": "/reference/activity/queries/read-transaction-activity"
+      "destination": "/reference/history/queries/list-the-events-of-a-transaction"
     },
     {
       "source": "/reference/activity/activity/read-the-activity-feed",
-      "destination": "/reference/activity/queries/read-the-activity-feed"
+      "destination": "/streams/overview"
     },
     {
       "source": "/reference/activity/activity/read-contract-events-naming-an-address",
-      "destination": "/reference/activity/queries/read-contract-events-naming-an-address"
+      "destination": "/reference/history/queries/read-contract-events-naming-an-address"
     },
     {
       "source": "/reference/activity/activity/get-transaction-header",
-      "destination": "/reference/activity/queries/get-transaction-header"
+      "destination": "/reference/history/queries/get-transaction-header"
     },
     {
       "source": "/reference/activity/result-recovery/get-operation-status",
-      "destination": "/reference/activity/results/get-activity-operation-status"
+      "destination": "/guides/idempotency"
     },
     {
       "source": "/reference/activity/result-recovery/get-operation-result",
-      "destination": "/reference/activity/results/get-activity-operation-result"
+      "destination": "/guides/idempotency"
     },
     {
       "source": "/reference/activity/service-health/check-activity-liveness",
-      "destination": "/reference/activity/health/check-activity-liveness"
+      "destination": "/reference/history/health/check-activity-liveness"
     },
     {
       "source": "/reference/activity/service-health/check-activity-readiness",
-      "destination": "/reference/activity/health/check-activity-readiness"
+      "destination": "/reference/history/health/check-activity-readiness"
     },
     {
       "source": "/reference/assets/service-health/check-assets-liveness",
-      "destination": "/reference/assets/health/check-assets-liveness"
+      "destination": "/reference/tokens/health/check-assets-liveness"
     },
     {
       "source": "/reference/assets/service-health/check-assets-readiness",
-      "destination": "/reference/assets/health/check-assets-readiness"
+      "destination": "/reference/tokens/health/check-assets-readiness"
     },
     {
       "source": "/reference/webhooks/service-health/check-webhooks-liveness",
@@ -785,15 +941,15 @@
     },
     {
       "source": "/reference/activity/billing/open-the-billing-portal",
-      "destination": "/reference/account/billing/open-the-billing-portal"
+      "destination": "/reference/account/billing/open-stripe-for-a-plan-change-or-billing"
     },
     {
       "source": "/reference/activity/billing/prepare-a-prepaid-purchase",
-      "destination": "/reference/account/billing/prepare-a-prepaid-purchase"
+      "destination": "/guides/billing"
     },
     {
       "source": "/reference/activity/billing/get-a-purchase",
-      "destination": "/reference/account/billing/get-a-purchase"
+      "destination": "/guides/billing"
     },
     {
       "source": "/reference/activity/billing/start-a-plan-subscription",
@@ -801,27 +957,27 @@
     },
     {
       "source": "/reference/activity/billing/change-the-subscription-plan",
-      "destination": "/reference/account/billing/change-the-subscription-plan"
+      "destination": "/reference/account/billing/open-stripe-for-a-plan-change-or-billing"
     },
     {
       "source": "/reference/activity/retired/retired-top-up-route",
-      "destination": "/reference/account/retired/retired-top-up-route"
+      "destination": "/guides/migration"
     },
     {
       "source": "/reference/assets/registry/search-the-token-registry",
-      "destination": "/reference/assets/tokens/search-the-token-registry"
+      "destination": "/reference/tokens/tokens/search-tokens"
     },
     {
       "source": "/reference/assets/registry/get-a-token-registry-record",
-      "destination": "/reference/assets/tokens/get-a-token-registry-record"
+      "destination": "/reference/tokens/tokens/get-a-token"
     },
     {
       "source": "/reference/assets/holders/list-ranked-holders-of-a-token",
-      "destination": "/reference/assets/tokens/list-ranked-holders-of-a-token"
+      "destination": "/reference/tokens/tokens/list-the-holders-of-a-token"
     },
     {
       "source": "/reference/assets/holders/get-one-holder-and-its-rank",
-      "destination": "/reference/assets/tokens/get-one-holder-and-its-rank"
+      "destination": "/reference/tokens/tokens/get-one-holder-and-its-rank"
     },
     {
       "source": "/reference/webhooks/subscriptions/get-coverage-gaps",
@@ -849,11 +1005,11 @@
     },
     {
       "source": "/reference/webhooks/deliveries-and-recovery/quote-a-source-replay",
-      "destination": "/reference/webhooks/replay/quote-a-source-replay"
+      "destination": "/webhooks/recovery"
     },
     {
       "source": "/reference/webhooks/deliveries-and-recovery/start-a-source-replay",
-      "destination": "/reference/webhooks/replay/start-a-source-replay"
+      "destination": "/webhooks/recovery"
     },
     {
       "source": "/reference/webhooks/deliveries-and-recovery/get-replay-progress",
@@ -865,11 +1021,179 @@
     },
     {
       "source": "/reference/rpc/result-recovery/get-operation-status",
-      "destination": "/reference/rpc/results/get-rpc-operation-status"
+      "destination": "/guides/idempotency"
     },
     {
       "source": "/reference/rpc/result-recovery/get-operation-result",
-      "destination": "/reference/rpc/results/get-rpc-operation-result"
+      "destination": "/guides/idempotency"
+    },
+    {
+      "source": "/activity/overview",
+      "destination": "/history/overview"
+    },
+    {
+      "source": "/activity/history",
+      "destination": "/history/accounts"
+    },
+    {
+      "source": "/activity/pagination",
+      "destination": "/history/pagination"
+    },
+    {
+      "source": "/activity/events",
+      "destination": "/history/events"
+    },
+    {
+      "source": "/activity/tokens",
+      "destination": "/history/tokens"
+    },
+    {
+      "source": "/activity/contract-events",
+      "destination": "/history/contract-events"
+    },
+    {
+      "source": "/assets-api/overview",
+      "destination": "/tokens/overview"
+    },
+    {
+      "source": "/assets-api/registry",
+      "destination": "/tokens/registry"
+    },
+    {
+      "source": "/assets-api/holders",
+      "destination": "/tokens/holders"
+    },
+    {
+      "source": "/assets-api/accuracy",
+      "destination": "/tokens/accuracy"
+    },
+    {
+      "source": "/assets-api/snapshots",
+      "destination": "/tokens/snapshots"
+    },
+    {
+      "source": "/assets-api/holdings",
+      "destination": "/wallets/balances"
+    },
+    {
+      "source": "/assets-api/account-state",
+      "destination": "/wallets/account-state"
+    },
+    {
+      "source": "/reference/activity/queries/read-account-activity",
+      "destination": "/reference/history/queries/list-the-history-of-an-account"
+    },
+    {
+      "source": "/reference/activity/queries/read-contract-events-naming-an-address",
+      "destination": "/reference/history/queries/read-contract-events-naming-an-address"
+    },
+    {
+      "source": "/reference/activity/queries/read-asset-activity",
+      "destination": "/reference/history/queries/list-the-history-of-a-token"
+    },
+    {
+      "source": "/reference/activity/queries/read-contract-activity",
+      "destination": "/reference/history/queries/list-the-history-of-a-contract"
+    },
+    {
+      "source": "/reference/activity/queries/read-transaction-activity",
+      "destination": "/reference/history/queries/list-the-events-of-a-transaction"
+    },
+    {
+      "source": "/reference/activity/queries/read-the-activity-feed",
+      "destination": "/streams/overview"
+    },
+    {
+      "source": "/reference/activity/queries/get-transaction-header",
+      "destination": "/reference/history/queries/get-transaction-header"
+    },
+    {
+      "source": "/reference/activity/results/get-activity-operation-status",
+      "destination": "/guides/idempotency"
+    },
+    {
+      "source": "/reference/activity/results/get-activity-operation-result",
+      "destination": "/guides/idempotency"
+    },
+    {
+      "source": "/reference/activity/health/check-activity-liveness",
+      "destination": "/reference/history/health/check-activity-liveness"
+    },
+    {
+      "source": "/reference/activity/health/check-activity-readiness",
+      "destination": "/reference/history/health/check-activity-readiness"
+    },
+    {
+      "source": "/reference/assets/holdings/list-holdings-of-an-address",
+      "destination": "/reference/wallets/wallets/list-the-balances-of-a-wallet"
+    },
+    {
+      "source": "/reference/assets/account-state/list-claimable-balances-of-an-address",
+      "destination": "/reference/wallets/wallets/list-the-claimable-balances-of-a-wallet"
+    },
+    {
+      "source": "/reference/assets/account-state/list-open-offers-of-an-address",
+      "destination": "/reference/wallets/wallets/list-the-open-offers-of-a-wallet"
+    },
+    {
+      "source": "/reference/assets/account-state/list-token-allowances-of-an-address",
+      "destination": "/reference/wallets/wallets/list-the-token-allowances-of-a-wallet"
+    },
+    {
+      "source": "/reference/assets/tokens/search-the-token-registry",
+      "destination": "/reference/tokens/tokens/search-tokens"
+    },
+    {
+      "source": "/reference/assets/tokens/get-a-token-registry-record",
+      "destination": "/reference/tokens/tokens/get-a-token"
+    },
+    {
+      "source": "/reference/assets/tokens/list-ranked-holders-of-a-token",
+      "destination": "/reference/tokens/tokens/list-the-holders-of-a-token"
+    },
+    {
+      "source": "/reference/assets/tokens/get-one-holder-and-its-rank",
+      "destination": "/reference/tokens/tokens/get-one-holder-and-its-rank"
+    },
+    {
+      "source": "/reference/assets/snapshots/start-a-snapshot-job",
+      "destination": "/reference/tokens/snapshots/start-a-snapshot-job"
+    },
+    {
+      "source": "/reference/assets/snapshots/get-a-snapshot-job",
+      "destination": "/reference/tokens/snapshots/get-a-snapshot-job"
+    },
+    {
+      "source": "/reference/assets/health/check-assets-liveness",
+      "destination": "/reference/tokens/health/check-assets-liveness"
+    },
+    {
+      "source": "/reference/assets/health/check-assets-readiness",
+      "destination": "/reference/tokens/health/check-assets-readiness"
+    },
+    {
+      "source": "/reference/webhooks/replay/quote-a-source-replay",
+      "destination": "/webhooks/recovery"
+    },
+    {
+      "source": "/reference/webhooks/replay/start-a-source-replay",
+      "destination": "/webhooks/recovery"
+    },
+    {
+      "source": "/reference/account/retired/retired-top-up-route",
+      "destination": "/guides/migration"
+    },
+    {
+      "source": "/reference/account/retired/retired-plan-change-route",
+      "destination": "/guides/migration"
+    },
+    {
+      "source": "/reference/account/retired/retired-plan-change-preview-route",
+      "destination": "/guides/migration"
+    },
+    {
+      "source": "/reference/account/retired/retired-plan-resume-route",
+      "destination": "/guides/migration"
     }
   ]
 }

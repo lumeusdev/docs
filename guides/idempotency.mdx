@@ -1,19 +1,12 @@
 ---
-title: Idempotency and recovery
-description: What Idempotency-Key does on each product, and how to recover a pending or lost result.
+title: Idempotency
+description: Retry a request without doing the work twice, and what Idempotency-Key does on each product.
 ---
 
 An `Idempotency-Key` header lets you retry a request without doing the work
 twice: when Lumeus has already handled a request with the same key, it returns
-the saved result instead of running it again. Use it on webhook control calls
-and snapshot jobs, where it always applies. Reads do not need it.
-
-<Note>
-The [prepaid accounts](#prepaid-accounts) section below applies only to
-workspaces with a prepaid funding agreement. On Free and on paid plans, Activity
-and RPC never return `202` or an operation ID, and you never need
-`/operations/*`.
-</Note>
+the saved result instead of running it again. Use it when you change
+a webhook, or start a snapshot, an RWA report or an RWA export. Reads do not need it.
 
 ## How to use a key
 
@@ -30,23 +23,37 @@ to your organization, not to one API key.
 
 | Product | Routes | Required | Format | Kept for |
 | --- | --- | --- | --- | --- |
-| Webhooks | Subscription create, PATCH and DELETE, signing-key rotate and revoke-previous, tests, replays and source replays | Yes | 1 to 128 characters, no NUL, CR or LF | 90 days |
-| Assets | `POST /snapshots` | No; deduplicates on every plan | 8 to 128 characters | While the job exists |
-| Activity | Data routes | No | 8 to 128 visible ASCII characters (`!` to `~`) | See below |
-| RPC | `POST /` | No | 8 to 128 bytes, no NUL, CR or LF | See below |
+| Webhooks | Endpoint create, PATCH and DELETE, signing-key rotate and revoke-previous, and tests | Yes | 1 to 128 characters, no NUL, CR or LF | 90 days |
+| Token API | `POST /v1/snapshots` | No; deduplicates on every plan | 8 to 128 characters | While the job exists (30 days after it finishes) |
+| RWA API | `POST /v1/rwa/reports` and `POST /v1/rwa/exports` | Yes | 8 to 128 visible ASCII characters (`!` to `~`) | While the job exists |
+| History API | Data routes | No, it has no effect | 8 to 128 visible ASCII characters (`!` to `~`) | Not kept |
+| RPC | `POST /` | No, it has no effect | 8 to 128 bytes, no NUL, CR or LF | Not kept |
 
 **Webhooks.** A retry with the original key, `If-Match` value and body returns
-the saved result, even after the subscription version has moved on. A change
+the saved result, even after the endpoint version has moved on. A change
 that alters nothing (pausing a paused endpoint, or revoking a previous signing
 key when there is none) is not saved: a retry runs it again and returns the same
-result while the version is unchanged. Quote routes, `GET` requests and replay
-cancellation do not read the key.
+result while the version is unchanged. `GET` requests do not read the key.
 
-**Assets.** A repeated `POST /snapshots` with the same key returns the existing
+**Token API.** A repeated `POST /v1/snapshots` with the same key returns the existing
 job instead of starting (and charging) a new one.
 
-**Activity and RPC.** On plan workspaces (Free included), reads and RPC calls
-run directly and are not deduplicated, so the key has no effect. Activity still validates a key you
+**RWA API.** The same key with the same `quote_id` and `digest` returns the job that already
+exists, and you are charged once. With another quote it returns `409 conflict`. A quote makes
+one job only: for a new job, ask for a new [quote](/rwa/exports).
+
+**Payment Tracking.** It does not read the header. Your own `order_id` does the
+same job. The same `order_id` with the same values again creates nothing and
+answers `200` with the payment that exists; other values answer `409 conflict`.
+A second cancel or the same match again changes nothing either. On Mainnet a
+repeat that changes nothing costs a read, 5 credits; a request that creates,
+cancels or matches a payment costs 10.
+Send an `order_id` with every payment: without one, Lumeus cannot tell a retry
+from a new payment. See
+[send the same request again](/payments/quickstart#send-the-same-request-again).
+
+**History and RPC.** Reads and RPC calls run directly and are not deduplicated,
+so the key has no effect. History still checks a key you
 send and returns `400 invalid_request` for a malformed one. RPC tells you the
 key was not used:
 
@@ -63,72 +70,13 @@ x-lumeus-idempotency: ignored
 ```
 
 For `sendTransaction`, rely on the transaction hash instead: resubmitting the
-same signed envelope is safe, and `getTransaction` tells you its outcome. See
+same signed envelope cannot apply twice, and `getTransaction` tells you its outcome.
+A second send can answer `ERROR` although the first one is on the ledger, so look the
+hash up before you build a new transaction. See
 [RPC errors](/guides/errors#rpc-errors).
 
-## Prepaid accounts
+## Next
 
-This section and the two below it apply only to workspaces with prepaid
-funding, which Lumeus arranges per agreement. Free and paid plan workspaces can
-skip them.
-
-On workspaces with prepaid funding, Activity and RPC requests that send an
-`Idempotency-Key` are deduplicated and their responses are saved, so a client
-that lost a response can fetch it again. The key is then required on every
-Activity collection and transaction request and on RPC `POST /`. It is bound to
-the network, the index generation and the exact request URI (Activity) or body
-bytes (RPC). Publishable keys cannot be used on these workspaces.
-
-### Pending operations
-
-A request on a prepaid account can return `202` with an operation object and
-the headers `Location: /operations/{id}`, `X-Lumeus-Operation-ID` and
-`Retry-After: 5`. Save the operation ID, then:
-
-1. Poll `GET /operations/{id}` on the same host. It returns `200` with `state`:
-   `prepared`, `ready`, `executing`, `pending_billing`, `completed`, `expired`
-   or `cancelled`. RPC can also report `unresolved` after an uncertain
-   submission.
-2. When `state` is `completed`, call `GET /operations/{id}/result`. It returns
-   the saved response with its original status. Before completion it returns
-   `202`; after expiry, `410`.
-
-A `402` with an operation object means the prepaid funds did not cover the
-request.
-
-### Recover a result
-
-```bash
-export OPERATION_ID='paste-the-X-Lumeus-Operation-ID-value'
-
-curl --fail-with-body "$RPC_URL/operations/$OPERATION_ID" \
-  -H "Authorization: Bearer $LUMEUS_API_KEY"
-```
-
-Check `state` and honor `Retry-After`. Fetch `result_url` when the operation is
-completed. Activity uses the same routes on `$ACTIVITY_URL`. An operation
-belongs to its product, network and organization.
-
-| Item | Limit |
-| --- | --- |
-| Saved response | 24 hours |
-| Deduplication identity | 30 days |
-| Result transfers | Three in total, including the original response; then `429` |
-| Recovery reads | 30 per minute per organization, not charged again |
-| Expired result | `410` |
-
-Save results in your own storage if you need them longer. A retained identity
-cannot restore expired response bytes.
-
-<Accordion title="Uncertain RPC submissions">
-If a `sendTransaction` answer was lost, the recovery worker looks up the
-original transaction hash and verifies the matching envelope and chain outcome.
-It does not resubmit, and it does not treat `NOT_FOUND` as failure.
-
-A reconstructed result includes
-`lumeusRecovery.originalResponseUnavailable: true` and the verified
-`chainStatus` and ledger fields. It is not the original RPC response.
-
-If the operation stays `unresolved`, send support its operation ID and
-transaction hash. Do not start repeated requests with new keys.
-</Accordion>
+- [Submit transactions](/rpc/transactions): send again when the answer is lost.
+- [Manage webhooks](/webhooks/lifecycle): the headers that a change needs.
+- [Errors](/guides/errors): which errors to retry.

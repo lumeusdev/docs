@@ -1,5 +1,4 @@
 // Bounded Node 18+ client for Activity pagination. No network calls when imported.
-// idForURL must durably return the SAME key for retries/restarts of that URL.
 // Persist pages and the next link atomically in your own application database.
 //
 // Retries: 429, busy, index_not_ready, unavailable and 5xx without a body code are
@@ -17,11 +16,11 @@ export class ActivityError extends Error {
   }
 }
 
-const RETRYABLE_CODES = new Set(['rate_limited', 'busy', 'index_not_ready', 'unavailable']);
+const RETRYABLE_CODES = new Set(['rate_limited', 'concurrency_limited', 'busy', 'index_not_ready', 'unavailable']);
 
-export async function* activityPages({ baseURL, apiKey, initialPath, idForURL, maxPages = 10, maxRetries = 3, fetchImpl = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+export async function* activityPages({ baseURL, apiKey, initialPath, maxPages = 10, maxRetries = 3, fetchImpl = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   const base = new URL(baseURL);
-  if (base.protocol !== 'https:' || !apiKey || typeof idForURL !== 'function' || !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 1000 || !Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 10) throw new Error('invalid_client_configuration');
+  if (base.protocol !== 'https:' || !apiKey || !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 1000 || !Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 10) throw new Error('invalid_client_configuration');
   let next = new URL(initialPath, base);
   let frozenView;
   const visited = new Set();
@@ -29,18 +28,9 @@ export async function* activityPages({ baseURL, apiKey, initialPath, idForURL, m
     if (next.origin !== base.origin || next.username || next.password) throw new Error('cross_origin_pagination');
     if (visited.has(next.href)) throw new Error('pagination_cycle');
     visited.add(next.href);
-    const key = await idForURL(next.href);
-    if (typeof key !== 'string' || !/^[\x21-\x7e]{8,128}$/.test(key)) throw new Error('invalid_request_identity'); // 8-128 printable ASCII, no spaces
     let result;
     for (let attempt = 0; ; attempt++) {
-      const response = await fetchImpl(next.href, { headers: { Authorization: `Bearer ${apiKey}`, 'Idempotency-Key': key }, redirect: 'error', signal: AbortSignal.timeout(45_000) });
-      if (response.status === 202) {
-        await response.body?.cancel();
-        const error = new Error('operation_pending');
-        error.operationID = response.headers.get('x-lumeus-operation-id');
-        error.location = response.headers.get('location');
-        throw error; // poll its status; do not issue a new logical request
-      }
+      const response = await fetchImpl(next.href, { headers: { Authorization: `Bearer ${apiKey}` }, redirect: 'error', signal: AbortSignal.timeout(45_000) });
       if (response.status !== 200) {
         const text = await response.text().catch(() => '');
         let body;

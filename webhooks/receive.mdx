@@ -54,24 +54,33 @@ with an empty body. Do slow work after you answer: deliveries to one endpoint
 are sequential, so a slow receiver delays every later event for that endpoint.
 Lumeus connects over HTTPS (TLS 1.2 or later, HTTP/1.1, keep-alive, no
 compression) and checks that the target resolves to a public address on every
-connection.
+connection. An open connection is used again: after you point the name to
+another server, close the connections on the old one, or events keep going there
+while it answers.
 
 ## Retries and timeouts
 
 | | Value |
 | --- | --- |
 | Attempts | 8 per delivery |
-| Wait between attempts | 2 s, then doubling: 2, 4, 8, 16, 32, 64, 128 s |
+| Wait after a failed attempt | 2 s, then doubling: 2, 4, 8, 16, 32, 64, 128 s |
 | Retry window | About 4.2 minutes of waits (254 s), plus the time the attempts take |
 | Timeout per attempt | 10 seconds (5 seconds for test deliveries) |
-| In flight per endpoint | Exactly one; later events wait in ledger order |
+| In flight per endpoint | Exactly one; later events wait, in the order of the ledgers. [Inside a ledger](#order-inside-a-ledger) the order can differ from Streams and History |
 | After the last attempt | The delivery is `dead` and the next event is sent |
 
 These values are the same on every plan. A dead delivery is not retried again
 automatically. Find it with
-[`GET /v1/subscriptions/{id}/deliveries`](/reference/webhooks/deliveries/list-recent-deliveries)
-and read the event from the [Activity API](/activity/history); see
-[Coverage and recovery](/webhooks/recovery).
+[`GET /v1/webhooks/{id}/deliveries`](/reference/webhooks/deliveries/list-recent-deliveries)
+and [have it sent again](/webhooks/recovery#send-failed-deliveries-again) within 7 days.
+
+### Order inside a ledger
+
+An endpoint gets the token events of a ledger first and then its contract events, each kind in the order of the
+chain. Stellar takes the fees of all transactions before it runs the first one, and gives back what a contract
+call did not use after the last one. So a `fee` event comes before the transfers of other transactions too, and
+the refund, a second `fee` event with a negative amount, comes after them. Streams and the History API sort the same events by transaction instead. To put them
+together, use `tx_hash`, or sort by `ledger`, `tx_index` and `operation_index`.
 
 ## Verify the signature
 
@@ -97,7 +106,8 @@ anything else, such as a bare string, an empty list or an empty secret, with
 <Tab title="Node.js (Express)">
 
 Download [verify-webhook.mjs](https://github.com/lumeusdev/docs/blob/main/examples/verify-webhook.mjs) next to your app.
-`express.raw` keeps the body as a Buffer.
+`express.raw` keeps the body as a Buffer. The `target_url` of the webhook must end in the path of the
+route, here `/webhooks/lumeus`.
 
 ```javascript
 import express from 'express';
@@ -204,7 +214,7 @@ cannot be replayed into a different lane or network:
 | --- | --- |
 | `lane` | `live` for new events, `replay` for redelivery (with `replay_job_id`), `test` for test deliveries |
 | `network` | `testnet` or `mainnet` (the body says `pubnet` on Mainnet) |
-| `generation` | The webhook chain generation of the subscription. It changes after a Testnet reset |
+| `generation` | The run of the network that the endpoint follows. It changes after a Testnet reset |
 | `body_sha256` | SHA-256 of the raw body |
 
 The verifiers check `domain`, the event ID, the network, the body hash and the
@@ -215,7 +225,7 @@ receiver expects.
 
 Delivery is at least once. Deduplicate on the event, not the delivery: the
 unique key is `(network, id)`, with `network` from the signed context and `id`
-from the body. The context says `mainnet` where event bodies and Activity say
+from the body. The context says `mainnet` where event bodies and the History API say
 `pubnet`, so store one spelling (normalize `pubnet` to `mainnet`). `X-Webhook-Id` names one delivery and differs between a live
 delivery and a redelivery of the same event; the event `id` does not. Use a database constraint, not an
 in-memory set:
@@ -240,26 +250,29 @@ Event ids have a fixed form:
 | `token_transfer` | `{network}:{ledger}:{n}` | `testnet:5294900:20` |
 | `contract_event` | `{network}:{ledger}:ce:{tx}:{op}:{event}` | `testnet:2650391:ce:9:0:0` |
 | `balance` | `{network}:{ledger}:b:{holder}:{asset}` | See [Balance events](/webhooks/balance-events#payload) |
+| `rwa` | Starts with `{network}:{ledger}:` | See [RWA events](/webhooks/rwa-events#payload) |
+| `payment` | `{network}:payment:{payment}:{version}` | See [Payment statuses](/payments/statuses#get-a-webhook-for-every-change) |
 | `test` | `test_{n}` | `test_5` |
 
-- **Same ids as Activity.** Webhooks and the [Activity API](/activity/events)
-  use the same decoder, so one on-chain event has the same `id` in both. Rows
-  you fill from Activity after a gap land on the same key and are ignored as
-  duplicates. When you compare bodies, ignore the Activity-only fields
-  `paging_token` and `rpc_event_id`. `balance.changed` and `webhook.test`
+- **What `{n}` counts.** The token transfers of the ledger, from 0. An endpoint with a filter
+  sees only some of the numbers: a jump is not a lost event.
+- **Same ids everywhere.** Webhooks, [Streams](/streams/overview) and the
+  [History API](/history/events) use the same decoder, so one on-chain event has
+  the same `id` in all of them. Rows you fill from the History API after a gap
+  land on the same key and are ignored as duplicates. When you compare bodies,
+  ignore the fields `paging_token` and `rpc_event_id`, which only the History API
+  adds. `balance.changed` and `webhook.test`
   events exist only in Webhooks. Ids stay stable within a decoder release; a
   change that renumbers events will be announced.
-- **Leave `generation` out of the key.** It is product-specific: the signed
-  context carries the webhook chain generation, while Activity reports its own
-  index generation in `read_view.generation`, and the two differ. Use
-  `generation` only with the Webhooks recovery APIs and Activity pagination.
+- **Leave `generation` out of the key.** It is a value of Webhooks alone: events
+  from the History API and Streams do not have it.
 - **After a Testnet reset**, ledger numbers start again and ids repeat. Start
   a new store (or add the reset date to the key) for the new Testnet. Mainnet
   never resets.
 
 ## Test deliveries
 
-[`POST /v1/subscriptions/{id}/tests`](/reference/webhooks/deliveries/send-a-test-event)
+[`POST /v1/webhooks/{id}/tests`](/reference/webhooks/deliveries/send-a-test-event)
 sends one signed synthetic event so you can check your receiver:
 
 ```json
@@ -293,7 +306,7 @@ old secret after the overlap ends.
 
 | Symptom | Cause and fix |
 | --- | --- |
-| Every delivery fails with `invalid_webhook_signature` | The body was parsed before verification, the `whsec_` prefix was dropped, or the secret belongs to another subscription |
+| Every delivery fails with `invalid_webhook_signature` | The body was parsed before verification, the `whsec_` prefix was dropped, or the secret belongs to another endpoint |
 | Failures only on some servers | Clock skew over 300 s. Sync the clock with NTP |
 | Deliveries retry although your code succeeded | Your framework redirected (`3xx`), took over 10 s, or returned a body over 4 KiB |
 | Events arrive late | The receiver is slow; each endpoint has one delivery in flight. Answer first, work later |

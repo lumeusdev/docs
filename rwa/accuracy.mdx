@@ -1,0 +1,293 @@
+---
+title: Accuracy
+description: What a number is based on, how we compare it with the chain, and what unknown means.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+Every answer about an asset carries the facts you need to judge it: the ledger,
+the range of our records, known problems and the last comparison with the chain.
+Read this page before you use a number in a report or a decision.
+
+<RwaSetup />
+
+This route returns those facts alone. It costs no credits:
+
+```bash
+curl --fail-with-body "$RWA_URL/v1/rwa/assets/$RWA_ASSET/coverage" \
+  -H "Authorization: Bearer $LUMEUS_KEY"
+```
+
+```json
+{
+  "asset": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+  "decimals": 7,
+  "read_view": {
+    "network": "pubnet", "as_of_ledger": 66149823, "as_of_closed_at": "2026-12-23T15:42:08Z",
+    "finalized": true, "current": true, "stale": false, "age_seconds": 4
+  },
+  "coverage": {"status": "complete", "from_ledger": 66132543, "from_time": "2026-12-22T15:41:55Z", "to_ledger": null, "to_time": null, "gaps": []},
+  "method": {"id": "classic", "version": "1"},
+  "data_version": 2,
+  "data_state": "ok",
+  "problems": [],
+  "reconciliation": {"status": "matched", "ledger": 66149823, "difference_raw": null}
+}
+```
+
+## A check for your code
+
+Accept an answer as complete only when all of this holds:
+
+```js
+const sound = a =>
+  a.data_state === 'ok' &&
+  a.problems.every(p => p.affects === 'controls') &&
+  a.coverage.status === 'complete' &&
+  ['matched', 'explained'].includes(a.reconciliation.status) &&
+  !a.read_view.stale;
+```
+
+Each line is needed. A problem that affects only `controls` leaves holders and supply sound, but some
+rights are then unknown: when you read [permissions and rights](/rwa/permissions), ask for no problem at all.
+`data_state: ok` with `reconciliation.status: not_run` means
+that at least one comparison has not been made: nothing is known to be wrong, but
+not everything is confirmed. The [comparisons](#how-numbers-are-compared-with-the-chain) of the asset say
+which one it is and why.
+
+When it does not hold, show the number with the reason, or ask again later.
+
+## Which ledger
+
+A ledger is one block of the Stellar chain; a new one closes about every six
+seconds. `read_view.as_of_ledger` names the ledger that the answer describes:
+the state is exactly the one after it.
+
+| Field | Meaning |
+| --- | --- |
+| `current` | `true` when you asked about now, `false` for a past date |
+| `age_seconds` | Time since our newest ledger closed |
+| `stale` | `true` when that is more than 72 seconds. The answer is right for its ledger, but newer changes are missing |
+
+When our newest ledger is more than one hour old, questions about now answer
+`503` with the code `data_stale`. Nothing is wrong with your request, and it
+costs nothing. Past ledgers still answer: the message names the newest one that
+you can ask for with `as_of_ledger`.
+
+## Coverage
+
+Our records of an asset begin at `coverage.from_ledger`. That first state is a
+complete list of all balances, permissions and settings. From there every
+change is recorded, so any ledger since then can be asked.
+
+- An earlier date answers `409` with `history_unavailable`.
+- `null` in fields such as `since_ledger` means "before our records begin".
+- `gaps` lists ranges that are missing. An answer for one ledger inside a gap is
+  refused with `409`. An answer over a range of ledgers has the `status` `partial`
+  when a gap lies in the range, and `complete` when none does.
+- Every list of events begins at `coverage.from_ledger`, in the API and in files,
+  also when you ask from an earlier ledger. We may have seen single events before it.
+  They are not listed, because we could not read that time completely.
+- Without `from_ledger` a list has everything we recorded. When our records begin with
+  a full list of balances, we do not know what happened before it, so the `status` is
+  `partial` also without a gap. For a `complete` answer, ask from the first recorded
+  ledger: send the value of `coverage.from_ledger` as `from_ledger`.
+- `to_ledger` is `null` while we add to the records. When they have ended, it
+  names the last recorded ledger, and `to_time` its time.
+
+### When the records of an asset end
+
+The registry then answers `covered: false`. In `/v1/rwa/assets/{asset}/coverage` you
+see the last ledger, and `problems` says why and since when:
+
+| `code` | What it means | Ledgers up to `to_ledger` |
+| --- | --- | --- |
+| `records_stopped` | We could not read the asset any further. Its records go on when we have loaded its state again | Still answered, with `as_of_ledger` or `as_of_time` |
+| `records_ended` | We record this asset no longer | `404` with `asset_not_covered` |
+
+A question about now costs nothing then. It answers `409` with
+`history_unavailable`, or `404` with `asset_not_covered`. In
+`/v1/rwa/accounts/{address}/positions` an asset whose records stopped has an unknown
+balance, and `coverage_to_ledger` says up to which ledger you can ask for it.
+
+## Unknown is not zero
+
+Every amount has a `status`. When it is not `known`, `amount` can be `null`.
+Never turn that into `0`.
+
+| `status` | Meaning |
+| --- | --- |
+| `known` | Read from the chain |
+| `unknown` | It exists, but cannot be read or is in doubt |
+| `not_applicable` | This asset cannot have such units |
+
+`source` names where a value comes from. `chain` means that we read it on the
+chain. Values of different sources are never mixed in one number.
+
+The same rule holds for words: a permission, a right or a transfer check can be
+`unknown`, and that is neither yes nor no.
+
+## Problems
+
+`problems` lists what is wrong or cannot be read, and `affects` says which part
+of the asset it touches: `holdings`, `permissions`, `controls` or `movements`.
+
+| `data_state` | Meaning |
+| --- | --- |
+| `ok` | We can read all holdings and permissions, and no comparison has found a difference. It does not say that there was one: look at `reconciliation` |
+| `unknown` | A part of the holdings or permissions cannot be read. The numbers may be incomplete |
+| `mismatched` | A comparison found a difference, and this ledger is one that it puts in doubt. We look into it and publish a [correction](/rwa/corrections) if our records were wrong. See [when a comparison finds a difference](#when-a-comparison-finds-a-difference) |
+
+`data_state` can be `ok` while `problems` has an entry that affects only
+`controls`: the holders are then readable, and one right is not known.
+
+Each problem has a `code` and a `message` in words. For example,
+`too_many_contracts` means that the asset names more contracts than we follow, so
+its holdings are not all known. `rows_left_out` means that we could not record a row
+of one or more holders. `data_state` stays `unknown` until we have loaded the asset
+again and compared it with the chain. See
+[when a row is missing](#when-a-row-of-a-holder-is-missing).
+
+### When a row of a holder is missing
+
+We never call an old balance known. From the `first_ledger` of the problem on:
+
+- **The holders that the problem names** have a balance and a permission of
+  `unknown`. All other holders stay `known`.
+- **When the message says that we cannot name them all**, any holder can be one of
+  them, so every balance and permission of the asset is `unknown`.
+  `recorded_balance` then gives the last balance we recorded. It is right for
+  nearly every holder, but we cannot confirm it for one of them: use it as a hint
+  and not as proof.
+- **The supply**, its parts and `holder_count` are `unknown`, because the missing
+  row can be a part of any of them.
+
+Older ledgers are not touched. Ask with `as_of_ledger` for the ledger before
+`first_ledger` to get known balances and a known supply.
+
+### When a comparison finds a difference
+
+A problem whose `code` begins with `differs_` and that affects `holdings` means that a
+comparison with the chain found a wrong balance or total. We do not call it known:
+
+- **The supply**, its parts and `holder_count` are `unknown`.
+- **The holders that the comparison names** have a balance of `unknown`. That is also
+  so for an address that holds the asset on the chain and that we have no row of.
+- **All other holders** stay `known` when the comparison names everybody whose balance
+  differs. When it cannot, as when only a total differs, every balance is `unknown`
+  and `recorded_balance` gives the one we recorded.
+- **Permissions and transfer checks** are `unknown` for every holder. A transfer check
+  that is `unknown` only for this reason costs [no credits](/rwa/transfer-checks#credits-and-errors).
+
+**From which ledger on:** the doubt begins right after the last ledger at which the same
+comparison was `matched` or `explained`, and `data_state` is `mismatched` from there on.
+This is earlier than the `first_ledger` of the problem, which is the ledger of the
+comparison that found the difference: the balance can have been wrong for some time
+before. Older ledgers stay as they are. When that comparison never matched before, all
+ledgers are in doubt. You find its results in
+[`/reconciliations`](#how-numbers-are-compared-with-the-chain): `differs_all_records`
+belongs to the `check` `all_records`, and so on.
+
+It ends in one of two ways, and then all these ledgers are known again:
+
+- Our records are corrected and the comparison matches again.
+- The comparison itself was wrong and our records were right. We look at each failed
+  comparison, and take the doubt back once a newer one finds no difference. The failed
+  ones stay in `/reconciliations`.
+
+A match on a later day alone does not end it, because the days before it can still be
+wrong. A difference that affects only `movements` or
+`controls` leaves balances and the supply known.
+
+### Whose balances another problem makes doubtful
+
+Every problem that affects `holdings` makes the supply and `holder_count` `unknown`. Whose
+balances are in doubt depends on its `code`:
+
+| `code` | Balances |
+| --- | --- |
+| `contract_code_changed`, `contract_not_understood`, `balances_without_asset`, `linked_contract_not_loaded` | Every balance is `unknown`, with `recorded_balance`: the stored amounts can now mean something else, or be kept elsewhere |
+| `contract_total_differs`, `decimals_differ` | The same, for every ledger |
+| `balance_found_twice` | Only the holder in `subject` is `unknown` |
+| `balance_differs` | The same, for every ledger |
+| `entry_not_understood`, `linked_contract_not_usable`, `too_many_contracts`, `contract_not_found`, `no_holders_found`, `records_stopped` | The balances that we read stay `known`. An address without a balance is `unknown` and not zero, because one can be missing |
+
+Where the table does not say "for every ledger", older ledgers than the `first_ledger` of the
+problem stay as they are.
+
+## How numbers are compared with the chain
+
+We compare our records with the chain again and again, each time at one ledger
+and from independent directions:
+
+| `check` | What is compared |
+| --- | --- |
+| `all_records` | Every balance, permission and setting with the network's history archive |
+| `contract_total` | The balances added up with the total that the token contract keeps |
+| `movements` | The change of all units with all issuance and redemption |
+| `holder_movements` | The same for each holder, with transfers |
+| `outside_total`, `outside_holders` | The total and some holders with a source that is not ours |
+
+```bash
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/reconciliations" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode 'limit=2'
+```
+
+```json
+{
+  "_embedded": {
+    "records": [
+      {
+        "ledger": 66149823, "check": "movements", "status": "matched",
+        "expected_raw": "470307170", "actual_raw": "470307170",
+        "compared": "The change of the units held since our records begin with all mints, burns and clawbacks."
+      },
+      {
+        "ledger": 66149823, "check": "all_records", "status": "matched",
+        "compared": "Every stored balance, permission and setting with the network's history archive."
+      }
+    ]
+  }
+}
+```
+
+| `status` | Meaning |
+| --- | --- |
+| `matched` | Equal, to the last unit |
+| `explained` | Different, and a named cause accounts for all of it. `explanation` says which |
+| `mismatched` | Different. The asset gets a problem. When it affects `holdings`, `data_state` is `mismatched` for the ledgers [in doubt](#when-a-comparison-finds-a-difference) |
+| `not_run` | The comparison could not be made; `reason` says why. It says nothing about the asset. With `rows_left_out` there was a difference, and missing rows of some holders can be its cause |
+
+`reconciliation` in every answer is the summary of these comparisons. It is
+`not_run` until the first one was made.
+
+## Data versions
+
+`data_version` goes up when we correct a recorded number, and when we load records of an asset, the first
+time too. So it can be above 1 without a [correction](/rwa/corrections), and numbers can be left out. An old
+version stays readable up to its last ledger. Store the version with a number
+you use, and send it back to read it again:
+
+```bash
+curl --fail-with-body --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/supply" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode "as_of_ledger=$LEDGER" \
+  --data-urlencode "data_version=$DATA_VERSION"
+```
+
+An old version does not always give the whole old answer. The units of a classic
+asset in liquidity pools and claimable balances have no versions. After a
+correction of the asset, or a new load of its records, they are `unknown` for every
+older version, and so is the total supply. A quote for a report of that older
+version can then be refused with `409 history_unavailable`. Holders, balances and
+permissions keep their versions. To keep a supply for good, store the answer or
+order a [signed report](/rwa/exports).
+
+`GET /v1/rwa/methods` returns how each kind of asset is read, with the version of the
+method. `method` in an answer names the one that was used.
+
+## Next
+
+- [Corrections](/rwa/corrections): what changed, from what to what, and why.
+- [Holder list on a date](/rwa/holder-list): a number you can repeat.

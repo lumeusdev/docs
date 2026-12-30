@@ -1,0 +1,187 @@
+---
+title: Holder list on a date
+description: Get the complete list of holders at a past moment, and be able to repeat it.
+---
+
+import RwaSetup from '/snippets/rwa-setup.mdx';
+
+For a payout, a vote or an audit you need to know who held an asset at one
+moment, not now. This guide reads the complete list for a date, checks it, and
+keeps what you need to get the same list again later.
+
+<RwaSetup />
+
+<Steps>
+<Step title="Check that the date is covered">
+
+```bash
+curl --fail-with-body -sS "$RWA_URL/v1/rwa/assets/$RWA_ASSET/coverage" \
+  -H "Authorization: Bearer $LUMEUS_KEY" |
+  jq '.coverage'
+```
+
+```json
+{
+  "status": "complete",
+  "from_ledger": 66132543,
+  "from_time": "2026-12-22T15:41:55Z",
+  "to_ledger": null,
+  "to_time": null,
+  "gaps": []
+}
+```
+
+Any moment from `from_time` on can be asked. On the Free plan it must also be
+in the last 30 days.
+
+`404` with `not_found` means that the asset is not in our registry yet:
+[have it added](/rwa/assets#an-asset-that-is-missing) before the date that you need.
+
+</Step>
+<Step title="Turn the date into a ledger">
+
+Ask with `as_of_time`, in UTC. The answer is the state after the last ledger
+that closed at or before this time, and it names that ledger. The time of our
+newest ledger, or a later one, answers `409`: leave it out to ask about now.
+
+```bash
+curl --fail-with-body -sS --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/holders" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode "as_of_time=$AS_OF" \
+  --data-urlencode 'limit=1' |
+  jq 'if .error then . else {ledger: .read_view.as_of_ledger, closed_at: .read_view.as_of_closed_at, data_version, data_state, compared: .reconciliation.status, holder_count} end'
+```
+
+```json
+{
+  "ledger": 66140000,
+  "closed_at": "2026-12-23T02:03:26Z",
+  "data_version": 2,
+  "data_state": "ok",
+  "compared": "matched",
+  "holder_count": 326
+}
+```
+
+Write down `ledger` and `data_version`. Together they name this list for good.
+The next steps read the ledger from `LEDGER`. The setup put the newest one there, so put the one of your answer in its
+place:
+
+{/* not-run: the ledger of your answer */}
+```bash
+export LEDGER=66140000   # the ledger of your answer
+```
+
+</Step>
+<Step title="Read all pages">
+
+Follow `_links.next.href` until it is gone. The cursor keeps the ledger, so a
+trade during the read cannot change the list:
+
+<CodeGroup>
+
+```js JavaScript
+const headers = { Authorization: `Bearer ${process.env.LUMEUS_KEY}` };
+const base = process.env.RWA_URL;
+let next = `/v1/rwa/assets/${process.env.RWA_ASSET}/holders?as_of_ledger=${process.env.LEDGER}&limit=200`;
+let units = 0n, count = 0, expected;
+while (next) {
+  const res = await fetch(new URL(next, base), { headers });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  const page = await res.json();
+  if (page.data_state !== 'ok') throw new Error(`data_state is ${page.data_state}`);
+  const compared = page.reconciliation.status;
+  if (!['matched', 'explained'].includes(compared)) throw new Error(`comparison with the chain: ${compared}`);
+  for (const h of page._embedded.records) {
+    if (h.balance.status !== 'known') throw new Error(`balance of ${h.holder} is ${h.balance.status}`);
+    units += BigInt(h.balance.amount_raw);
+    count++;
+  }
+  expected = page.holder_count;
+  next = page._links.next?.href;
+}
+if (count !== expected) throw new Error(`read ${count} of ${expected} holders`);
+console.log(count, 'holders,', units.toString(), 'raw units');
+```
+
+```python Python
+import os, requests
+from urllib.parse import urljoin
+
+base = os.environ["RWA_URL"]
+headers = {"Authorization": f"Bearer {os.environ['LUMEUS_KEY']}"}
+url = f"/v1/rwa/assets/{os.environ['RWA_ASSET']}/holders?as_of_ledger={os.environ['LEDGER']}&limit=200"
+units, count, expected = 0, 0, None
+while url:
+    res = requests.get(urljoin(base, url), headers=headers, timeout=30)
+    res.raise_for_status()
+    page = res.json()
+    if page["data_state"] != "ok":
+        raise SystemExit(f"data_state is {page['data_state']}")
+    compared = page["reconciliation"]["status"]
+    if compared not in ("matched", "explained"):
+        raise SystemExit(f"comparison with the chain: {compared}")
+    for h in page["_embedded"]["records"]:
+        if h["balance"]["status"] != "known":
+            raise SystemExit(f"balance of {h['holder']} is {h['balance']['status']}")
+        units += int(h["balance"]["amount_raw"])
+        count += 1
+    expected = page["holder_count"]
+    url = page["_links"].get("next", {}).get("href")
+if count != expected:
+    raise SystemExit(f"read {count} of {expected} holders")
+print(count, "holders,", units, "raw units")
+```
+
+</CodeGroup>
+
+```text Output
+326 holders, 111681688413008 raw units
+```
+
+</Step>
+<Step title="Compare with the supply">
+
+```bash
+curl --fail-with-body -sS --get "$RWA_URL/v1/rwa/assets/$RWA_ASSET/supply" \
+  -H "Authorization: Bearer $LUMEUS_KEY" \
+  --data-urlencode "as_of_ledger=$LEDGER" |
+  jq '.supply | {total: .total.amount_raw, pools: .parts.liquidity_pools.amount_raw, claimable: .parts.claimable_balances.amount_raw}'
+```
+
+```json
+{
+  "total": "111690406977274",
+  "pools": "8717609840",
+  "claimable": "954426"
+}
+```
+
+The holders have 111681688413008 units. With the units in pools and claimable
+balances, which the holder list leaves out, that makes exactly the total.
+
+</Step>
+</Steps>
+
+## Before you use the list
+
+- **An address is not a person.** An exchange or a custodian holds for many
+  customers with one address, and one person can have several.
+- **Contracts are holders too.** A `C...` address can be a wallet, a lending
+  market or a wrapper of the asset.
+- **Units in pools** belong to those who put them there. The supply names the
+  amount, not the owners.
+- **To repeat the list**, send the same `as_of_ledger` with
+  the `data_version` that you wrote down. You get the same list even after a
+  [correction](/rwa/corrections).
+
+The steps cost 75 credits on Mainnet for an asset with up to 100 holders, and
+25 more for each further started 100. For a long list, or one that you hand to
+someone else, order an [export or a signed report](/rwa/exports). It takes the
+date itself: send `as_of_time` with the quote.
+
+## Next
+
+- [Exports and reports](/rwa/exports): the list as CSV or JSON, or signed with a PDF.
+- [Holders and supply](/rwa/holders-supply): every field of the answer.
+- [Accuracy](/rwa/accuracy).

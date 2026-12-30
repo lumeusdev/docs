@@ -1,0 +1,210 @@
+---
+title: Account changes
+description: See when an account got a new signer, a new trustline or other settings, and what they were before.
+---
+
+[Account history](/history/accounts) shows money that moves. Account changes show everything else that
+happens to an account: who may sign for it, how many signatures it needs, which tokens it accepts and what an
+issuer allowed or froze. Each record has the value before and after, so you do not have to rebuild it.
+
+Use it to:
+
+- warn a user when a new key can sign for their account;
+- show in an audit who changed the rules of a treasury account, and when;
+- see when an issuer froze or approved a holder.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+## Your first request
+
+The newest changes of an account. This one on Testnet has set signers, a trustline and data:
+
+```bash
+export WALLET='GCU6O3ZJFEYZAIR4E3UV6WJR52SIECWWVUHKCIPZ4AV5N3WDLSYVMWLO'
+```
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -G "$API_URL/v1/history/accounts/$WALLET/changes" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'limit=10'
+```
+
+```javascript JavaScript
+// Node 18+. Save as changes.mjs (for top-level await) and run: node changes.mjs
+const url = new URL(`/v1/history/accounts/${process.env.WALLET}/changes`, process.env.API_URL);
+url.searchParams.set('limit', '10');
+
+const response = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
+});
+const page = await response.json();
+if (!response.ok) throw new Error(`${page.code}: ${page.error}`);
+for (const change of page._embedded.records) {
+  console.log(change.closed_at, change.type, JSON.stringify(change[change.type]));
+}
+```
+
+```python Python
+# pip install requests
+import json
+import os
+
+import requests
+
+response = requests.get(
+    f"{os.environ['API_URL']}/v1/history/accounts/{os.environ['WALLET']}/changes",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    params={"limit": 10},
+    timeout=60,
+)
+response.raise_for_status()
+for change in response.json()["_embedded"]["records"]:
+    print(change["closed_at"], change["type"], json.dumps(change[change["type"]]))
+```
+
+</CodeGroup>
+
+One record from Testnet. A second key was added. Both keys now have a weight of 10, and every action needs
+20, so both must sign:
+
+```json
+{
+  "id": "testnet:5331627:6:1",
+  "kind": "account_change",
+  "type": "set_options",
+  "network": "testnet",
+  "ledger": 5331627,
+  "closed_at": "2026-10-22T15:08:42Z",
+  "tx_hash": "6a226b45aef447199b8f411dbdc7117be3270077bfc7af09b1589cb0c6a66921",
+  "tx_index": 6,
+  "operation_index": 1,
+  "account": "GATZ25PFYTBU2PL5TADYVX3XV7UQJAQLJ34ME6VWBSQYVN6JYFB3LVYV",
+  "set_options": {
+    "signer": {
+      "key": "GAOBB2Y2O45BNCIYUTAI2YN2MWKS7HFINUKAS23QSV4WLZ7ALQXPKPK2",
+      "type": "ed25519_public_key",
+      "weight": { "before": 0, "after": 10 }
+    },
+    "master_weight": { "before": 1, "after": 10 },
+    "thresholds": {
+      "low": { "before": 0, "after": 20 },
+      "medium": { "before": 0, "after": 20 },
+      "high": { "before": 0, "after": 20 }
+    }
+  },
+  "paging_token": "0022899163599495169-0000000000"
+}
+```
+
+The page around it has the fields of every History list; see [pagination](/history/pagination). It also has
+`coverage`:
+
+```json
+"coverage": { "complete": false, "from_ledger": 5000000 }
+```
+
+## How far back the list goes
+
+Read `coverage` on the first page:
+
+| `complete` | Meaning |
+| --- | --- |
+| `true` | The list reaches back to the first ledger of the network. How much of it you can read depends on [your plan](/guides/limits#plan-limits) |
+| `false` | The list begins at `from_ledger`. Older changes happened, but are not in the list yet |
+
+Without `since`, the list begins at `from_ledger`, and the links to the next pages keep that start. With a `since`
+before it you get `409 history_unavailable`: ask again from the ledger that the message names. So the
+list is never shorter than what you asked for without telling you.
+
+## Types of changes
+
+The details are in the field with the name of the `type`. They hold only what the operation changed or set.
+
+| `type` | What happened | Fields |
+| --- | --- | --- |
+| `set_options` | The settings of the account changed | `signer`, `master_weight` (the account's own key), `thresholds` (`low`, `medium`, `high`), `flags`, `home_domain`, `inflation_destination` |
+| `change_trust` | A trustline was opened, changed or closed. It says that the account accepts a token | `asset`, or `liquidity_pool_id` with `pool_assets`; `limit` |
+| `manage_data` | A data entry was written or deleted | `name`, `value` in Base64 |
+| `set_trust_line_flags` | An issuer approved, froze or unfroze a holder, or gave up its right to claw back | `asset`, `flags` |
+| `allow_trust` | The same with an older operation | `asset`, `flags` |
+
+- **`before` and `after`:** `null` means that there was no data entry, inflation destination or trustline flag. A signer
+  weight of 0 means that the key is no signer, and an empty `home_domain` that none is set.
+- **A new trustline** has a `limit.before` of `0.0000000`, and a closed one a `limit.after` of `0.0000000`.
+- **Signer types:** `ed25519_public_key`, `sha256_hash`, `preauth_tx` and `ed25519_signed_payload`.
+- **Flags of an account:** `auth_required`, `auth_revocable`, `auth_immutable` and `auth_clawback_enabled`.
+- **Flags of a trustline:** `authorized`, `authorized_to_maintain_liabilities` and `clawback_enabled`.
+- **Extra fields:** `account_muxed` and `issuer_muxed` when the operation was sent with an `M...` address, and
+  `name_base64` when the name of a data entry is not valid text.
+- **Changes by an issuer** also have `issuer`, and `account` is the holder. An account without `authorized` in its
+  `flags` cannot receive or send the token.
+- **Changes without a record:** the list has what operations changed, not every side effect. When a transaction uses
+  up a `preauth_tx` signer, Stellar removes that signer without an operation. And when an issuer takes away an
+  approval, Stellar can also close the holder's trustline to a liquidity pool; only the change of the `flags` is in the
+  list. Ask the [Wallet API](/wallets/overview) for the signers and trustlines of today.
+- **`state_missing: true`** means that the earlier value is not known. `before` is then `null`, and `after` is what
+  the operation asked for.
+
+## Whose changes you get
+
+`{address}` can be an account (`G...` or `M...`) or any signer key (`G...`, `T...`, `X...`, `P...`). The list has:
+
+- the changes of that account;
+- the changes on other accounts that name the key as a signer;
+- the changes that the account made as an issuer.
+
+For an `M...` address it has only the changes that were sent with that address. Use the `G...` address for all.
+
+So one request with a key answers "on which accounts was this key added or removed?". Read `account` to see whose
+change it is. For the accounts that a key can sign for today, use
+[`GET /v1/wallets?signer=`](/wallets/overview).
+
+## Parameters
+
+| Parameter | Meaning |
+| --- | --- |
+| `type` | One or more of the types above, separated by commas |
+| `since`, `until` | From (included) and to (not included): a ledger number or a time such as `2026-10-01T00:00:00Z` |
+| `order` | `desc` (newest first, the default) or `asc` |
+| `limit`, `cursor` | As on every [History list](/history/overview#query-parameters) |
+
+Changes of signers and thresholds since the start of a month:
+
+```bash
+curl --fail-with-body -G "$API_URL/v1/history/accounts/$WALLET/changes" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'type=set_options' \
+  --data-urlencode 'since=2026-10-01T00:00:00Z'
+```
+
+On Mainnet a page costs 10 credits for every started 100 records. With `type` you pay for the changes that we
+looked at to build the page, also those of other types, up to the largest page of your plan. How far back you can read depends on
+[your plan](/guides/limits#plan-limits).
+
+## Common mistakes
+
+- **Reading the list as the present state.** It is a history. For the signers of today read
+  [`GET /v1/wallets/{address}`](/wallets/overview), for the trustlines
+  [`GET /v1/wallets/{address}/balances`](/wallets/balances).
+- **Reading "no changes" as "never changed".** When `coverage.complete` is `false`, an empty list says only that
+  nothing changed since `from_ledger`.
+- **Taking an empty page for the end.** With a filter, a page can be short or empty and still have a `next` link.
+  Follow it until `range_complete` is `true`.
+- **Missing changes by contracts.** A token contract can also approve or freeze a holder. Such a change is an event
+  of that contract: read `GET /v1/history/contracts/{contract}`.
+- **Waiting for failed transactions.** They changed nothing, so they are not here.
+
+## Errors
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| 400 | `invalid_request` | Correct the parameter that `error` names |
+| 402 | `history_out_of_plan` | Start later, or upgrade for a longer history |
+| 409 | `history_unavailable` | The range starts before the first ledger of the list. Start at the ledger that the message names; waiting does not help |
+| 503 | `range_not_covered` | The newest ledgers are not in the list yet. Try again after `Retry-After` |
+
+All codes are in [errors](/guides/errors).

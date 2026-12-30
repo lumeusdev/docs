@@ -4,7 +4,7 @@ description: "Get one transaction by hash."
 openapi: "/api-reference/rpc/getTransaction.json POST /"
 ---
 
-Returns a transaction's status (`SUCCESS`, `FAILED` or `NOT_FOUND`), its ledger, and its envelope, result and metadata XDR. RPC keeps about 7 days: an older or unknown hash answers `NOT_FOUND` (still HTTP 200). For older transactions, read the indexed header from the Activity API (`GET /transactions/{hash}`). The examples first pick a recent hash with `getTransactions`.
+Returns a transaction's status (`SUCCESS`, `FAILED` or `NOT_FOUND`), its ledger, and its envelope, result and metadata XDR. RPC keeps about 7 days: an older or unknown hash answers `NOT_FOUND` (still HTTP 200). For older transactions, read the indexed header from the [History API](/history/overview) (`GET /v1/history/transactions/{hash}`). The examples first pick a recent hash with `getTransactions`.
 
 The examples call Testnet with your key in `LUMEUS_API_KEY`; the SDK tabs use `@stellar/stellar-sdk` and the Python `stellar-sdk` ([SDK setup and errors](/rpc/sdks)) (the curl example uses `jq`). On Mainnet, use `https://rpc.lumeus.dev` and a `lum_live_` key.
 
@@ -50,6 +50,7 @@ console.log(JSON.stringify(await rpc('getTransaction', { hash: transactions[0].t
 ```
 
 ```python Python
+# pip install requests
 import json
 import os
 
@@ -118,7 +119,7 @@ print(tx.model_dump_json(by_alias=True, indent=2, exclude={"envelope_xdr", "resu
 
 ## Result
 
-The fields of `result` (stellar-rpc 29). Fields marked "Present only when it applies" can be absent.
+The fields of `result` (stellar-rpc 30). Fields marked "Present only when it applies" can be absent.
 
 | Field | Type | Description |
 | --- | --- | --- |

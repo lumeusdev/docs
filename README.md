@@ -10,15 +10,18 @@ and Testnet.
 | --- | --- |
 | `index.mdx`, `quickstart.mdx` | Home page and quickstart |
 | `guides/` | Authentication, browser keys, plans and billing, limits, rate limits, errors, health checks, idempotency |
-| `activity/` | Activity API: decoded account, asset, contract and transaction history |
-| `assets-api/` | Assets API: holdings, ranked holders, token registry, snapshots |
+| `history/` | History API: decoded account, token, contract and transaction history |
+| `tokens/`, `wallets/` | Token API and Wallet API: token registry, ranked holders, snapshots, balances, account state |
 | `webhooks/` | Webhooks: first webhook, receiving and verifying deliveries, balance events, subscriptions |
+| `streams/` | Streams: live events over SSE and WebSocket |
+| `payments/` | Payment Tracking: create payments, match incoming money |
+| `rwa/` | RWA API: real-world assets, holders, supply, permissions, exports and reports |
 | `rpc/` | RPC: authenticated Stellar JSON-RPC, methods, SDKs, sending transactions |
 | `recipes/` | Task recipes in curl, JavaScript and Python |
 | `agents/` | Using Lumeus with coding agents |
 | `api/rpc/` | Reference page for each JSON-RPC method |
 | `api-reference/` | OpenAPI documents for the API reference |
-| `examples/` | Downloadable code: Activity client, webhook verifier, webhook receivers in Node.js, Python and Go |
+| `examples/` | Downloadable code: History client, webhook verifier and receivers, stream and deposit examples, report verifiers |
 | `snippets/` | Shared content, such as the Testnet setup block |
 | `docs.json` | Navigation and site configuration |
 

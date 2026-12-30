@@ -1,0 +1,166 @@
+---
+title: Which product do you need?
+sidebarTitle: Choose a product
+description: Start from what you are building on Stellar and go straight to the right page.
+---
+
+Find what you are building, then open the first step. You can combine all products: one account
+opens them, and Testnet is free for each of them.
+
+| | |
+| --- | --- |
+| **Move money** | [Cross-Border Payments and Remittances](#cross-border-payments-and-remittances), [Anchors and On/Off Ramps](#anchors), [Payroll and Aid Payouts](#payroll-and-aid-payouts), [Pay-per-Call APIs (x402)](#pay-per-call-apis-x402) |
+| **Issue assets** | [Stablecoins](#stablecoins), [Tokenized Funds and Treasuries](#tokenized-funds-and-treasuries), [Regulated Assets](#regulated-assets) |
+| **Trade and lend** | [DeFi on Soroban](#defi-on-soroban), [Exchanges and Custodians](#exchanges-and-custodians) |
+| **Build for users** | [Wallets](#wallets), [Explorers and Analytics](#explorers-and-analytics) |
+
+Something else? Go by [your question](#by-your-question).
+
+## Cross-Border Payments and Remittances
+
+You receive from a partner or a customer, and pay out on the other side.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Create a payment for each transfer and see it turn paid | [Your first tracked payment](/payments/quickstart) | Payment Tracking |
+| Tell two transfers to the same account apart | [The reference](/payments/overview#the-reference) | Payment Tracking |
+| Let your server hear about every change | [Get a webhook for every change](/payments/statuses#get-a-webhook-for-every-change) | Webhooks |
+| Show support what a transaction moved | [Transactions](/history/overview#transactions) | History API |
+
+## Anchors and On/Off Ramps {#anchors}
+
+You run SEP-24, SEP-6 or SEP-31, and match what arrives by its memo.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Track the payment of each withdrawal | [Your first tracked payment](/payments/quickstart) | Payment Tracking |
+| Find money that came without a memo, and assign it | [Unmatched payments](/payments/matching#unmatched-payments) | Payment Tracking |
+| Check that the user can receive your token | [Can an account receive a token?](/wallets/balances#can-an-account-receive-a-token) | Wallet API |
+| Read claimable balances that still wait | [Claimable balances](/wallets/account-state#claimable-balances) | Wallet API |
+
+## Payroll and Aid Payouts
+
+You send with your own keys or tool. Lumeus checks before and follows after.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Check that each person has an account and can receive the token | [Can an account receive a token?](/wallets/balances#can-an-account-receive-a-token) | Wallet API |
+| Check what your own account can spend | [Spendable](/wallets/balances#spendable) | Wallet API |
+| Send, also when the answer is lost | [Submit transactions](/rpc/transactions) | RPC |
+| Have your server called for each payout | [Your first webhook](/webhooks/quickstart) | Webhooks |
+| Keep a record of every payout | [Account history](/history/accounts) | History API |
+
+## Pay-per-Call APIs (x402)
+
+Agents pay your API for each call, and the payment is a transfer on Stellar.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| See each payment as it lands | [Your first stream](/streams/quickstart) | Streams |
+| Read what one address has paid you | [Account history](/history/accounts) | History API |
+| Submit payments as a facilitator of your own | [Submit transactions](/rpc/transactions) | RPC |
+
+## Stablecoins
+
+You issue a token, and need its supply, its holders and its movements.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Read the supply and see how your token appears to others | [Token registry](/tokens/registry) | Token API |
+| List its holders | [Top holders](/recipes/top-holders) | Token API |
+| Hear when it is issued, sent or clawed back | [What you can receive](/webhooks/overview#what-you-can-receive) | Webhooks |
+| Hear about redemptions: watch `burn`, without a direction | [Amount and direction](/webhooks/overview#amount-and-direction) | Webhooks |
+| Reward the holders of a past day | [Airdrop snapshot](/recipes/airdrop-snapshot) | Token API |
+
+## Tokenized Funds and Treasuries
+
+You need to know who held the fund at one moment, and prove it.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Get everyone who held on a record date | [Holder list](/rwa/holder-list) | RWA API |
+| See who holds it and where every unit is | [Holders and supply](/rwa/holders-supply) | RWA API |
+| Get a signed report that others can verify | [Exports and reports](/rwa/exports) | RWA API |
+| Hear about issuance and redemption | [RWA events](/webhooks/rwa-events) | Webhooks |
+
+## Regulated Assets
+
+The issuer approves holders, and can freeze or claw back.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| See who is approved, and who can change it | [Permissions and controls](/rwa/permissions) | RWA API |
+| Check whether a transfer would go through | [Transfer checks](/rwa/transfer-checks) | RWA API |
+| Hear when an address is approved, frozen or removed | [RWA events](/webhooks/rwa-events) | Webhooks |
+| Find the exact asset behind a code | [RWA quickstart](/rwa/quickstart) | RWA API |
+
+## DeFi on Soroban
+
+You run a protocol, a bot or a keeper that lives from contract events.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Follow the events of a contract | [Follow contract events](/recipes/watch-contract) | History API |
+| React as soon as something happens | [Your first stream](/streams/quickstart) | Streams |
+| Find the contract events that name a user | [Contract events by address](/history/contract-events) | History API |
+| See what a call would do before you sign it | [simulateTransaction](/api/rpc/simulateTransaction) | RPC |
+
+## Exchanges and Custodians
+
+You hold deposits of many customers and credit each of them once.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Copy the past of your deposit account, then keep it current | [Account history](/history/accounts) | History API |
+| Have your server called for each deposit | [Your first webhook](/webhooks/quickstart) | Webhooks |
+| Credit each deposit once | [Deduplicate](/webhooks/receive#deduplicate) | Webhooks |
+| Give each customer an address of their own | [Muxed addresses](/history/overview#muxed-addresses) | History API |
+| See who may sign for an account, and what changed | [Account changes](/history/changes) | History API |
+
+## Wallets
+
+You show people what they have, what moved and what they can send.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Show what an address holds and can spend | [Balances](/wallets/balances) | Wallet API |
+| List its payments, newest first | [Last payments](/recipes/last-payments) | History API |
+| Name each token and warn about imitations | [Token registry](/tokens/registry) | Token API |
+| Tell your user when money arrives | [Balance alerts](/recipes/balance-alerts) | Webhooks |
+| Send a payment | [Submit transactions](/rpc/transactions) | RPC |
+| Read data from a web page | [Browser keys](/guides/browser-keys) | History, Token, Wallet, RWA, RPC |
+
+## Explorers and Analytics
+
+You need pages or a database with everything that happened.
+
+| Step | Page | Product |
+| --- | --- | --- |
+| Fill the page of an address, a token or a contract | [Routes](/history/overview#routes) | History API |
+| Search tokens by code or name | [Token registry](/tokens/registry) | Token API |
+| Copy every movement of an account into your database | [Sync account history](/recipes/sync-account) | History API |
+| Read whole ledgers | [getLedgers](/api/rpc/getLedgers) | RPC |
+| Read the holders of a token at a past ledger | [Snapshots](/tokens/snapshots) | Token API |
+
+## By your question
+
+| Your question | Product |
+| --- | --- |
+| What happened to this address, token or contract? | [History API](/history/overview) |
+| What is this token, and who holds it? | [Token API](/tokens/overview) |
+| What does this address hold, and who can sign for it? | [Wallet API](/wallets/overview) |
+| Can you call my server when something happens? | [Webhooks](/webhooks/overview) |
+| Can my program listen all the time? | [Streams](/streams/overview) |
+| Has the payment I expect arrived? | [Payment Tracking](/payments/overview) |
+| Who holds this fund or bond, and who controls it? | [RWA API](/rwa/overview) |
+| How do I send a transaction? | [RPC](/rpc/overview) |
+
+Webhooks, Streams and the History API have the same payments and contract events. New balances and
+payment updates come through Webhooks only. [Which of the three fits](/streams/overview#streams-webhooks-or-history)
+depends on how your program runs.
+
+## Next
+
+- [Quickstart](/quickstart): a free Testnet key and your first request.
+- [Recipes](/recipes): complete tasks to copy.
+- [Set up with an agent](/agents/overview): let your coding agent pick the product with you.

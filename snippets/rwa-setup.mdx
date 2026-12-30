@@ -1,0 +1,36 @@
+Choose the network, and set these once in your terminal. The samples are real
+assets. Testnet is free. Mainnet requests cost credits, and a Free workspace
+[verifies a card](/guides/billing) before its first one. The answers printed on
+these pages come from Mainnet, so your numbers can differ.
+
+<CodeGroup>
+
+```bash Mainnet
+# Your Mainnet key from app.lumeus.dev (starts with lum_live_)
+export LUMEUS_KEY='paste-your-lum_live_-key'
+
+export RWA_URL='https://api.lumeus.dev'
+export RWA_ASSET='USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC'
+export HOLDER='GBCC4DK4KJQTQ6CZVNOZTZYDHMFKZMRSXLE2JN3NWBBGEAUKZHUTDDXA'
+```
+
+```bash Testnet
+# Your Testnet key from app.lumeus.dev (starts with lum_test_)
+export LUMEUS_KEY='paste-your-lum_test_-key'
+
+export RWA_URL='https://api-testnet.lumeus.dev'
+export RWA_ASSET='USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4'
+export HOLDER='GBPAFJ3COSPSNDXZIPD36553DTM72W3R5WF2JU2L5SBGOLNR42ZORDTV'
+```
+
+</CodeGroup>
+
+Then the newest ledger of the asset, from its coverage, which costs nothing. Its
+records begin at its first recorded ledger:
+
+```bash
+NOW="$(curl -sS "$RWA_URL/v1/rwa/assets/$RWA_ASSET/coverage" -H "Authorization: Bearer $LUMEUS_KEY")"
+export LEDGER="$(jq -r .read_view.as_of_ledger <<< "$NOW")"
+export AS_OF="$(jq -r '.read_view.as_of_closed_at | fromdate - 60 | todate' <<< "$NOW")" # one minute before it
+export DATA_VERSION="$(jq -r .data_version <<< "$NOW")"
+```

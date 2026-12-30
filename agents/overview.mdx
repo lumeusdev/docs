@@ -15,16 +15,17 @@ a ready-made prompt that already contains your new Testnet key. Copy it into
 your agent. The prompt has this shape:
 
 ```text
-Set up Lumeus (Stellar Testnet) in this project.
+Set up Lumeus in this project. Lumeus is a hosted Stellar data platform: History API, Token API, Wallet API, Webhooks, Streams, Payment Tracking, RWA API and RPC.
 
-1. Read the Lumeus skill at https://app.lumeus.dev/agents/lumeus/SKILL.md and follow it.
-   If you support skills, save it as a skill named "lumeus".
-2. Save my key to .env.local and make sure .env* is in .gitignore:
-   LUMEUS_API_KEY=lum_test_...
-   Never print, log or commit it. Use it only in server-side code.
-3. Prove it works: fetch recent activity for a Testnet account with the
-   Activity API and show me the real response.
-Then suggest what I could build next with the Activity API, the Assets API, RPC and Webhooks.
+My Testnet key: lum_test_...
+
+1. Learn Lumeus: read `https://app.lumeus.dev/agents/lumeus/SKILL.md` and follow it. If you support skills, save it as a skill named `lumeus`.
+2. Store the key: write `LUMEUS_API_KEY=<the key above>` to `.env.local`, make sure `.env*` is in `.gitignore`, and use it only in server-side code. Never print, log or commit it, and don't repeat it back to me.
+3. Check it works: `GET https://api-testnet.lumeus.dev/v1/me` costs nothing.
+4. Make a first real request: fetch the 5 latest events for Testnet account `GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR` with the History API, and tell me in plain words what happened.
+5. Plan the next step: ask me what I want to build, then suggest which Lumeus products fit and a first step.
+
+Stay on Testnet. Ask me before using Mainnet or sending any transaction.
 ```
 
 Setup is complete when the agent makes its first request with the key. The
@@ -33,7 +34,7 @@ dashboard shows that request live.
 ## The Lumeus skill
 
 The skill is a single Markdown file at
-`https://app.lumeus.dev/agents/lumeus/SKILL.md`. It describes the four
+`https://app.lumeus.dev/agents/lumeus/SKILL.md`. It describes the eight
 products, their hosts, keys, free Testnet and Mainnet credits, error codes and
 retry rules, and the common tasks with working requests. It defaults to Testnet and asks for your
 confirmation before any Mainnet transaction.
@@ -62,14 +63,15 @@ opens it in ChatGPT or Claude.
 
 ## OpenAPI documents
 
-Each API host serves its own OpenAPI document (version 3.0), without a key. Point SDK
-generators and agents at the host and network you use:
+OpenAPI documents (version 3.0) need no key. Point SDK generators and agents at
+the API and network you use:
 
 | API | Testnet | Mainnet |
 | --- | --- | --- |
-| Activity and account | `https://api-testnet.lumeus.dev/openapi.json` | `https://api.lumeus.dev/openapi.json` |
-| Assets | `https://assets-testnet.lumeus.dev/openapi.json` | `https://assets.lumeus.dev/openapi.json` |
-| Webhooks | `https://webhooks-testnet.lumeus.dev/openapi.json` | `https://webhooks.lumeus.dev/openapi.json` |
+| History and account | `https://api-testnet.lumeus.dev/openapi.json` | `https://api.lumeus.dev/openapi.json` |
+| Token and Wallet | `https://api-testnet.lumeus.dev/v1/tokens/openapi.json` | `https://api.lumeus.dev/v1/tokens/openapi.json` |
+| RWA | `https://api-testnet.lumeus.dev/v1/rwa/openapi.json` | `https://api.lumeus.dev/v1/rwa/openapi.json` |
+| Webhooks | `https://api-testnet.lumeus.dev/v1/webhooks/openapi.json` | `https://api.lumeus.dev/v1/webhooks/openapi.json` |
 | RPC | `https://rpc-testnet.lumeus.dev/openapi.json` | `https://rpc.lumeus.dev/openapi.json` |
 
 The RPC document types every method's `result` as a component named after the
@@ -79,11 +81,11 @@ each [method page](/api/rpc/getHealth) has a `Result` table.
 ## Keys for agents
 
 - Give an agent a Testnet key (`lum_test_...`) first. Testnet is free: up to
-  10,000 requests a day per organization, reset at 00:00 UTC, with no credits
-  used. Past the cap, Testnet requests return `429 rate_limited` until the
+  10,000 requests and 1 GB of data a day per organization, reset at 00:00 UTC,
+  with no credits used. Past either cap, Testnet requests return `429 rate_limited` until the
   reset. Credits are for Mainnet.
 - Use a read key (`access: "read"`) when the agent only needs data. Read keys
-  cannot send transactions or change keys and billing. See
+  cannot send transactions, create payments or change keys and billing. See
   [authentication](/guides/authentication#read-only-keys-and-expiry).
 - Set `expires_at` on keys you create for short-lived work.
 - Keep keys in environment variables or a secret manager, never in code or

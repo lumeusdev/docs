@@ -1,0 +1,323 @@
+---
+title: History API
+sidebarTitle: Overview
+description: The past of any Stellar account, token, contract or transaction as decoded events.
+---
+
+The History API returns the past of any Stellar account, token, contract or
+transaction as JSON events: payments and other token movements, fees and the
+events that smart contracts emit. History is complete from the first ledger (a
+ledger is a block of transactions; Stellar closes one about every five seconds),
+so you can query any address without registering it first.
+
+It answers questions about the past. To receive new events as they happen, use
+[Streams](/streams/overview) or [Webhooks](/webhooks/overview).
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+## Your first request
+
+Fetch the two newest events of an account:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -G "$API_URL/v1/history/accounts/$ACCOUNT" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'limit=2'
+```
+
+```javascript JavaScript
+// Node 18+. Save as history.mjs (for top-level await) and run: node history.mjs
+const url = new URL(`/v1/history/accounts/${process.env.ACCOUNT}`, process.env.API_URL);
+url.searchParams.set('limit', '2');
+
+const response = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUMEUS_API_KEY}` },
+});
+const page = await response.json();
+if (!response.ok) throw new Error(`${page.code}: ${page.error}`);
+for (const event of page._embedded.records) {
+  console.log(event.ledger, event.type, event.amount, event.asset);
+}
+```
+
+```python Python
+# pip install requests
+import os
+import requests
+
+response = requests.get(
+    f"{os.environ['API_URL']}/v1/history/accounts/{os.environ['ACCOUNT']}",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    params={"limit": 2},
+    timeout=60,
+)
+response.raise_for_status()
+for event in response.json()["_embedded"]["records"]:
+    print(event["ledger"], event["type"], event.get("amount"), event.get("asset"))
+```
+
+</CodeGroup>
+
+The response is one page: the records, the page size used, links to the next
+and previous pages, and a `read_view` that says up to which ledger you read.
+Trimmed to one record, with shortened links:
+
+```json
+{
+  "read_view": {
+    "network": "testnet",
+    "first_ledger": 3,
+    "published_through": 5331461
+  },
+  "range_complete": false,
+  "limit": 2,
+  "_links": {
+    "self": { "href": "/v1/history/accounts/GAIH3ULL..." },
+    "next": { "href": "/v1/history/accounts/GAIH3ULL...?cursor=0022898450634911745-0000000000&..." },
+    "prev": { "href": "/v1/history/accounts/GAIH3ULL...?cursor=0022898450634924033-0000000000&..." }
+  },
+  "_embedded": {
+    "records": [
+      {
+        "id": "testnet:5331461:28",
+        "kind": "token_transfer",
+        "type": "transfer",
+        "network": "testnet",
+        "ledger": 5331461,
+        "closed_at": "2026-10-22T14:54:52Z",
+        "tx_hash": "3c09c691d72fa10eff40a1e8c37021346024d9d7e74bc46affed55dcd87e485b",
+        "tx_index": 6,
+        "operation_index": 1,
+        "asset": "native",
+        "contract_address": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "from": "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR",
+        "to": "GDVVJU43XF2QOC4CEFY6NWBI6J62OESUNHJKG3ED4ZRVOLOM3X56WYEP",
+        "amount": "10000.0000000",
+        "amount_raw": "100000000000",
+        "paging_token": "0022898450634924033-0000000000"
+      }
+    ]
+  }
+}
+```
+
+[Events](/history/events) describes the record fields and
+[pagination](/history/pagination) describes the page fields.
+
+## Routes
+
+| Route | Returns | Default order | Max `limit` | Ledger window | Credit weight |
+| --- | --- | --- | --- | --- | --- |
+| `/v1/history/accounts/{address}` | Token movements and fees of an account | `desc` | 1000 | Optional | 10 |
+| `/v1/history/accounts/{address}/contract-events` | [Contract events](/history/contract-events) that name the address in topic 1, 2 or 3 | `desc` | 200 | Optional | 25 |
+| `/v1/history/accounts/{address}/changes` | [Changes of an account](/history/changes): signers, thresholds, trustlines | `desc` | 1000 | Optional | 10 |
+| `/v1/history/contracts/{contract}?topic1={address}` | One contract's events that name the address in that topic (also `topic2`, `topic3`) | `desc` | 200 | Optional | 25 |
+| `/v1/history/contracts/{contract}` | Every event of a contract | `desc` | 200 | **Required** | 25 |
+| `/v1/history/tokens/{token}` | Every movement of a token | `desc` | 200 | **Required** | 25 |
+| `/v1/history/transactions/{hash}/events` | The events of one transaction | `asc` | 200 | Not used | 10 |
+| `/v1/history/transactions/{hash}` | The transaction header (not paged) | | | | 10 |
+
+`desc` is newest first and `asc` oldest first.
+
+**Required** means the request needs `since`, `until` or a `cursor`; without one
+it returns `400`. Max `limit` is for paid plans; Free allows 200 on account
+history and account changes, and 100 elsewhere. On Mainnet, the topic routes
+(the ones with weight 25 and no required window) are included from Starter, and every
+route reads as far back as the plan's history reach (Free 30 days, Starter one
+year, Growth, Business and Enterprise the full history). Testnet has neither
+limit. See [plan limits](/guides/limits#plan-limits). For example, the history of
+a token since ledger 5330000:
+
+```bash
+curl --fail-with-body -G "$API_URL/v1/history/tokens/$ASSET" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'since=5330000' \
+  --data-urlencode 'limit=10'
+```
+
+## Query parameters
+
+| Parameter | Default | Rules |
+| --- | --- | --- |
+| `order` | Per route (see above) | `asc` or `desc`. |
+| `limit` | 10 | An integer of 1 or more. Values above the route maximum are clamped; the response's `limit` shows the size used. |
+| `cursor` | | A `paging_token`. Prefer following `_links.next`. |
+| `since` | First ledger of history | Start of the range, included: a ledger number, or a time such as `2026-10-01T00:00:00Z`. Not on the transaction routes. |
+| `until` | The newest published ledger | End of the range, not included: a ledger number or a time. Not on the transaction routes. |
+| `type` | All | Account, token and contract routes: 1 to 10 event types, separated by commas, such as `transfer,mint`. |
+| `counterparty` | | Account route only: events in which this other address is sender, recipient or issuer. For a token contract use `token`. |
+| `token` | | Account route only: events of one token, as `native`, `CODE:ISSUER` or a contract `C...`. |
+| `direction` | Both directions | Account route only: `in` or `out`. See [account filters](#account-filters). |
+| `include_fees` | `true` | Account route only: `false` drops fee events. |
+
+All filters combine, and an event must match each of them. These return `400
+invalid_request`: a `limit` below 1 or not a number, a `since` that is not before
+`until` (when both are ledger numbers or both are times), a parameter without a value, an unknown or repeated parameter, and a query string that is not
+encoded correctly (`;` must be `%3B`, for example).
+
+- **Times:** a time stands for the first ledger that closed at or after it. In a
+  URL, write a `+` in the offset as `%2B`, or use `Z`.
+- **Ledger numbers in links:** the links in an answer use `since_ledger` and
+  `until_ledger`. They mean the same and take only ledger numbers. Do not mix them
+  with `since` and `until` in one request.
+- **Event types:** accounts and tokens have `transfer`, `mint`, `burn`, `clawback`
+  and `fee`. For a contract, any event name of the contract works.
+
+A `since` beyond the newest published ledger is not an error: the page is
+empty and complete. There is no maximum range width. Each page scans for at most
+about 8 seconds, so a sparse range can return a short or empty page with
+`range_complete: false` and a `next` link that resumes where the scan stopped.
+Keep following `next`; see [pagination](/history/pagination).
+
+## Account filters
+
+The transfers of XLM between an account and one other address in October:
+
+```bash
+export OTHER='GDVVJU43XF2QOC4CEFY6NWBI6J62OESUNHJKG3ED4ZRVOLOM3X56WYEP'
+
+curl --fail-with-body -G "$API_URL/v1/history/accounts/$OTHER" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'type=transfer' \
+  --data-urlencode 'token=native' \
+  --data-urlencode "counterparty=$ACCOUNT" \
+  --data-urlencode 'since=2026-10-01T00:00:00Z' \
+  --data-urlencode 'until=2026-11-01T00:00:00Z'
+```
+
+With a filter, a page can be short or empty and still have a `next` link: follow it until
+`range_complete` is `true`. With `type`, `counterparty` or `token` you pay for the records that we looked at, up to
+the largest page of your plan, also when your `limit` is small.
+
+
+- `direction=in` keeps movements to the account. `direction=out` keeps
+  movements from it and the fees it paid.
+- `include_fees=false` drops fee events. `include_fees=true` is the default and
+  filters nothing.
+
+When you send `direction` or `include_fees=false`, rows where the account is
+only the emitting contract or the token issuer are dropped too, so a filtered
+walk is not a complete history. Omit both for the complete history.
+
+<Warning>
+If you issue a token, do not send `direction` or `include_fees=false` when you look for tokens that customers send
+back to you. The record of a [redemption](#muxed-addresses) names you only as the issuer, so these filters drop it.
+Use `type=burn` instead.
+</Warning>
+
+## Selectors
+
+- Accounts and other addresses: checksum-valid `G`, `M`, `C`, `W`, `B` or `L` StrKeys. For `M` and `W` see
+  [muxed addresses](#muxed-addresses).
+- Contracts: checksum-valid `C` StrKeys.
+- Tokens: `native` (XLM, the coin of the network) or `CODE:ISSUER` with a
+  checksum-valid `G` issuer. For a custom contract token, use the contract route.
+- Transactions: a 64-character hexadecimal hash.
+
+An address, contract or token that is written correctly but has no history is not an error: the
+answer is `200` with an empty, complete page. On Mainnet it costs the smallest amount of its route,
+[more for old history](/guides/limits#credits). Only an unknown transaction is a `404`.
+
+Account history holds every `token_transfer` event (`transfer`, `mint`, `burn`,
+`clawback`, `fee`) the account takes part in. A custom contract's
+`contract_event` is filed under the contract that emitted it; find the ones that
+name an address with [contract events by address](/history/contract-events).
+So the history of a `C...` address also has the contract events that this contract emitted.
+[Token classification](/history/tokens) explains which events count as token
+movements.
+
+## Muxed addresses
+
+A muxed address is an account or a contract with a number in it: `M...` stands for a `G...` account, `W...`
+for a `C...` contract. Exchanges and anchors give each customer one.
+
+- **The base address (`G...` or `C...`)** returns everything, also the payments to its muxed addresses. Such a
+  record has the base address in `to`, and the muxed one in `to_muxed_address`.
+- **A muxed address (`M...` or `W...`)** returns only the payments to it. A sender is always shown with
+  its base address, so what a customer sends is not in this list.
+- **A payment to a `G...` account with an ID memo** counts as a payment to the `M...` address with that
+  number. So you find the deposits of a customer with one request, whichever way they were sent.
+
+Two exceptions:
+
+- **A redemption** is a token that goes back to its issuer. It is a `burn` event with the issuer in `issuer`,
+  without `to` and without the `M...` address that the sender paid to. So as an issuer let your customers use a
+  memo, and read the history of your `G...` address without `direction` and without `include_fees=false`.
+- **A custom token contract** can write the muxed address itself into its event. Then `to` is the
+  muxed address, and only a request with that address finds the record. XLM and tokens issued on Stellar never do this.
+
+## Transactions
+
+`GET /v1/history/transactions/{hash}` returns the indexed header: ledger, time
+(`created_at`), success, fee charged, operation count and memo. It has no
+envelope, result or meta XDR. For the envelope, call RPC
+[`getTransaction`](/rpc/methods), which keeps about 7 days of history.
+
+```bash
+curl --fail-with-body "$API_URL/v1/history/transactions/$TX_HASH" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY"
+```
+
+An unknown hash returns `404` with code `not_found` on both transaction routes. For a fee-bump
+transaction use the hash of the fee bump: the hash of the transaction inside it is not found.
+
+### A transaction that you have just sent
+
+A new transaction appears here up to about 20 seconds after its ledger closed, typically after
+about 10. Until then its hash is unknown too, and **on Mainnet every `404` costs 50 credits**,
+because the lookup searched the whole history. So do not ask in a loop. Wait for the ledger, then read once:
+
+1. Call RPC [`getTransaction`](/rpc/methods) until it says `SUCCESS` or `FAILED`. It gives you the `ledger`.
+2. Read [`GET /v1/status`](/guides/readiness) until the `ledger` of the product `history` has reached
+   it. This route is free and needs no key.
+3. Read the transaction from History.
+
+The `404` names the newest ledger that we searched:
+
+```json
+{
+  "code": "not_found",
+  "error": "transaction not found",
+  "published_through": 5331461,
+  "request_id": "req_6f1c2a9b0e4d4c7a8b3f5e21"
+}
+```
+
+If your transaction is in a later ledger than `published_through`, it is not indexed yet. If its
+ledger is the same or earlier, there is no transaction with this hash on this network.
+
+## Credits
+
+Testnet requests are free: they cost 0 credits and count toward your
+organization's daily Testnet cap (10,000 requests on Free and Starter), which resets at 00:00 UTC.
+
+On Mainnet, a page costs its route weight for every started 100 records (an
+empty page counts as one block), or one credit per started 64 KiB of response
+if that is more. A 1000-record account page costs 100 credits; a 200-record token
+page costs 50. Pages older than 90 days cost 3 times as much for their records, at least 30.
+Errors cost nothing, except the unknown-hash `404` above; a read that you abandon costs its
+smallest amount. See
+[credits](/guides/limits#credits) and [rate limits](/guides/rate-limits).
+
+## Errors
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| 400 | `invalid_request` | Fix the parameter named in `error`. |
+| 402 | `payment_required` | Mainnet: the plan's monthly credits are used up. [Upgrade](https://app.lumeus.dev/plans), or wait for the next period. |
+| 402 | `history_out_of_plan`, `plan_upgrade_required`, `card_required` | Mainnet: the plan does not include this read. See [plan limits](/guides/errors#plan-limits). |
+| 404 | `not_found` | Unknown transaction hash or route. A transaction from the last seconds may [not be indexed yet](#a-transaction-that-you-have-just-sent). |
+| 409 | `generation_changed` | The history was rebuilt since your link was made, for example after a Testnet reset. Start again from the first page, without a cursor. |
+| 429 | `rate_limited` | Over the per-minute rate: wait `Retry-After` seconds. Over the daily Testnet cap, `Retry-After` counts down to 00:00 UTC. |
+| 429 | `concurrency_limited` | All parallel queries of your plan are running (Free has one): wait `Retry-After`, 1 second. |
+| 503 | `busy`, `index_not_ready`, `unavailable` | Retry the same URL after `Retry-After`, a few times at most. |
+| 503 | `query_timeout` | Narrow `since`/`until` or lower `limit`. Do not repeat it unchanged. |
+
+All codes are in [errors](/guides/errors).
+
+The API returns [decoded events](/history/events), not every Horizon
+operation. Use [RPC](/rpc/overview) for current state, simulation and submission.

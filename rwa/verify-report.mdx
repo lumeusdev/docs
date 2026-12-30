@@ -1,0 +1,201 @@
+---
+title: Verify a report
+description: Check the signature of a report on your own machine, in JavaScript, Python or Go.
+---
+
+A signed report is only useful when the person who receives it can check it
+without trusting you or us. This page shows how: with the JSON file, our public
+key and a few lines of code. No network call is needed for the check.
+
+The signature proves that Lumeus made exactly this report, and that nobody
+changed a row since. It does not prove more than the report says about itself:
+read `data_state` and `problems` in it as you would in an
+[API answer](/rwa/accuracy).
+
+## Get the public keys
+
+<CodeGroup>
+
+```bash Mainnet
+curl --fail-with-body -sS https://api.lumeus.dev/v1/rwa/methods -o keys.json
+```
+
+```bash Testnet
+curl --fail-with-body -sS https://api-testnet.lumeus.dev/v1/rwa/methods -o keys.json
+```
+
+</CodeGroup>
+
+This route is the place where our real keys are. It needs no API key and costs
+nothing. Fetch the file once, from us and not from the person who sent the report, and
+keep it. Each network has its own keys: take
+those of the network of the report.
+
+It looks like this. The key here is only an example, so never copy it from this page:
+
+```json
+{
+  "keys": [
+    {
+      "key_id": "ed25519-ab8eb76311ee3830",
+      "algorithm": "Ed25519",
+      "public_key": "rdRAW6ZPPdtCIQhWz52hm4A0w3qevjTTQU1emBb95fI=",
+      "status": "current",
+      "valid_from": "2026-12-24T05:32:21Z", "valid_to": null
+    }
+  ]
+}
+```
+
+| `status` | Meaning |
+| --- | --- |
+| `current` | Signs new reports |
+| `retired` | Signs nothing new. What it signed stays valid |
+| `revoked` | Trust nothing that this key signed. Ask for the report again |
+
+When we change the key, the new one is added here as `current` and the old one
+becomes `retired`, so your older reports stay valid. A report that names a `key_id`
+your file does not have was signed with a newer key: fetch the file again. Do that too
+from time to time, because only a new file tells you that a key was `revoked`.
+
+## Check the file
+
+Each program is one file that you can read in a few minutes and put into your
+own code. It prints the asset, the ledger and the number of rows, or the reason
+why the file is not valid; then its exit code is not `0`.
+
+The program expects a report. It never guesses from the file what the file is, so
+a page of [corrections](/rwa/corrections#check-the-signature) needs `--corrections`
+before the names. With nothing to check it fails too.
+
+The `curl` steps of [Exports and reports](/rwa/exports#3-wait-and-download) save the two files under the names used here,
+`report.json` and `report.csv`. The JavaScript and Python programs there keep the names of the job, such as
+`USTRY-audit-report-66140000-v2.json`.
+
+<Tabs>
+<Tab title="JavaScript">
+
+Node.js 18 or newer, no packages:
+
+{/* not-run: needs a report of yours */}
+```bash
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify-report.mjs
+node verify-report.mjs keys.json report.json report.csv
+```
+
+In your own code:
+
+```js
+import { readFileSync } from 'node:fs';
+import { verifyReport } from './verify-report.mjs';
+
+const { keys } = JSON.parse(readFileSync('keys.json', 'utf8'));
+const report = verifyReport(readFileSync('report.json'), keys); // throws when not valid
+console.log(report.asset.id, report.ledger, report.results.holders);
+```
+
+</Tab>
+<Tab title="Python">
+
+Python 3.9 or newer, with one package for the signature:
+
+{/* not-run: needs a report of yours */}
+```bash
+pip install cryptography
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify_report.py
+python3 verify_report.py keys.json report.json report.csv
+```
+
+In your own code:
+
+```python
+import json
+from verify_report import verify_report
+
+keys = json.load(open("keys.json"))["keys"]
+report = verify_report(open("report.json", "rb").read(), keys)  # raises when not valid
+print(report["asset"]["id"], report["ledger"], report["results"]["holders"])
+```
+
+</Tab>
+<Tab title="Go">
+
+Go 1.22 or newer, standard library only:
+
+{/* not-run: needs a report of yours */}
+```bash
+mkdir verify-report && cd verify-report
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify-report-go/main.go
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify-report-go/go.mod
+go run . ../keys.json ../report.json ../report.csv
+```
+
+For your own code, copy `VerifyReport`.
+
+</Tab>
+</Tabs>
+
+```text Output
+valid report: USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC, ledger 66140000, 326 rows, data version 2
+```
+
+| Reason | What it means |
+| --- | --- |
+| `wrong_signature` | The statement was changed, or someone else signed it |
+| `rows_do_not_match` | A row was changed, added or removed |
+| `csv_does_not_match` | The CSV file belongs to another report, or was changed |
+| `unknown_key`, `revoked_key` | The key is not in your list, or is no longer trusted. Fetch `/v1/rwa/methods` again |
+| `wrong_key_id` | The key in your list does not fit its ID. Fetch `/v1/rwa/methods` again |
+| `wrong_payload_type` | A signature of something else, such as a correction |
+| `not_signed` | The file is an export. Only reports are signed |
+| `not_a_report_file` | The file was written again or cut off, or is something else. Use it as you downloaded it |
+| `not_a_corrections_file`, `nothing_to_check` | With `--corrections`: the file is no page of corrections, or an empty one |
+
+Open the JSON file with an editor and save it, and it may no longer be valid.
+Keep the original.
+
+## How it works
+
+You need this only to write your own check. The JSON file has one row per line,
+then the statement, then the signature:
+
+```text
+{"rows":[
+{"balance":"145.5938243", ... },
+{"balance":"0.5000000", ... }
+],
+"statement":{"asset":{ ... }, "ledger":66140000, "rows":4, "rows_sha256":"...", "csv_sha256":"...", ... },
+"signature":{"algorithm":"Ed25519","key_id":"...","payload_type":"...","signature":"..."}}
+```
+
+1. **Find the key.** Take `key_id` from the signature and look it up in
+   `keys`. The ID must be `ed25519-` and the first 16 hex digits of the SHA-256
+   of the public key.
+2. **Check the type.** `payload_type` of a report is
+   `application/vnd.lumeus.rwa.report.v1+json`.
+3. **Build the signed bytes**, with one space between the parts. Lengths are
+   decimal numbers of UTF-8 bytes, and the statement is the text exactly as it
+   is in the file:
+
+   ```text
+   DSSEv1 <length of type> <type> <length of statement> <statement>
+   ```
+
+4. **Verify** the Ed25519 signature over these bytes.
+5. **Hash the rows.** `rows_sha256` is the SHA-256 over every row line without
+   its closing comma, each followed by one line feed. The number of rows must
+   equal `rows`.
+6. **Hash the CSV file**, if you use it. It must equal `csv_sha256`.
+
+The statement format is JSON with sorted keys and no spaces
+([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)), and the signed bytes
+follow [DSSE](https://github.com/secure-systems-lab/dsse), so existing
+libraries for both work too.
+
+The PDF has no signature of its own. Compare it with the JSON file when it
+matters.
+
+## Next
+
+- [Exports and reports](/rwa/exports): order a signed report.
+- [Corrections](/rwa/corrections): signed in the same way.
