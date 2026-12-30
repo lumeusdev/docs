@@ -817,19 +817,19 @@
     },
     {
       "source": "/reference/activity/activity/read-account-activity",
-      "destination": "/reference/history/queries/list-the-history-of-an-account"
+      "destination": "/reference/history/history-api/list-the-history-of-an-account"
     },
     {
       "source": "/reference/activity/activity/read-asset-activity",
-      "destination": "/reference/history/queries/list-the-history-of-a-token"
+      "destination": "/reference/history/history-api/list-the-history-of-a-token"
     },
     {
       "source": "/reference/activity/activity/read-contract-activity",
-      "destination": "/reference/history/queries/list-the-history-of-a-contract"
+      "destination": "/reference/history/history-api/list-the-history-of-a-contract"
     },
     {
       "source": "/reference/activity/activity/read-transaction-activity",
-      "destination": "/reference/history/queries/list-the-events-of-a-transaction"
+      "destination": "/reference/history/history-api/list-the-events-of-a-transaction"
     },
     {
       "source": "/reference/activity/activity/read-the-activity-feed",
@@ -837,11 +837,11 @@
     },
     {
       "source": "/reference/activity/activity/read-contract-events-naming-an-address",
-      "destination": "/reference/history/queries/read-contract-events-naming-an-address"
+      "destination": "/reference/history/history-api/read-contract-events-naming-an-address"
     },
     {
       "source": "/reference/activity/activity/get-transaction-header",
-      "destination": "/reference/history/queries/get-transaction-header"
+      "destination": "/reference/history/history-api/get-transaction-header"
     },
     {
       "source": "/reference/activity/result-recovery/get-operation-status",
@@ -965,19 +965,19 @@
     },
     {
       "source": "/reference/assets/registry/search-the-token-registry",
-      "destination": "/reference/tokens/tokens/search-tokens"
+      "destination": "/reference/tokens/token-api/search-tokens"
     },
     {
       "source": "/reference/assets/registry/get-a-token-registry-record",
-      "destination": "/reference/tokens/tokens/get-a-token"
+      "destination": "/reference/tokens/token-api/get-a-token"
     },
     {
       "source": "/reference/assets/holders/list-ranked-holders-of-a-token",
-      "destination": "/reference/tokens/tokens/list-the-holders-of-a-token"
+      "destination": "/reference/tokens/token-api/list-the-holders-of-a-token"
     },
     {
       "source": "/reference/assets/holders/get-one-holder-and-its-rank",
-      "destination": "/reference/tokens/tokens/get-one-holder-and-its-rank"
+      "destination": "/reference/tokens/token-api/get-one-holder-and-its-rank"
     },
     {
       "source": "/reference/webhooks/subscriptions/get-coverage-gaps",
@@ -1081,23 +1081,23 @@
     },
     {
       "source": "/reference/activity/queries/read-account-activity",
-      "destination": "/reference/history/queries/list-the-history-of-an-account"
+      "destination": "/reference/history/history-api/list-the-history-of-an-account"
     },
     {
       "source": "/reference/activity/queries/read-contract-events-naming-an-address",
-      "destination": "/reference/history/queries/read-contract-events-naming-an-address"
+      "destination": "/reference/history/history-api/read-contract-events-naming-an-address"
     },
     {
       "source": "/reference/activity/queries/read-asset-activity",
-      "destination": "/reference/history/queries/list-the-history-of-a-token"
+      "destination": "/reference/history/history-api/list-the-history-of-a-token"
     },
     {
       "source": "/reference/activity/queries/read-contract-activity",
-      "destination": "/reference/history/queries/list-the-history-of-a-contract"
+      "destination": "/reference/history/history-api/list-the-history-of-a-contract"
     },
     {
       "source": "/reference/activity/queries/read-transaction-activity",
-      "destination": "/reference/history/queries/list-the-events-of-a-transaction"
+      "destination": "/reference/history/history-api/list-the-events-of-a-transaction"
     },
     {
       "source": "/reference/activity/queries/read-the-activity-feed",
@@ -1105,7 +1105,7 @@
     },
     {
       "source": "/reference/activity/queries/get-transaction-header",
-      "destination": "/reference/history/queries/get-transaction-header"
+      "destination": "/reference/history/history-api/get-transaction-header"
     },
     {
       "source": "/reference/activity/results/get-activity-operation-status",
@@ -1125,35 +1125,35 @@
     },
     {
       "source": "/reference/assets/holdings/list-holdings-of-an-address",
-      "destination": "/reference/wallets/wallets/list-the-balances-of-a-wallet"
+      "destination": "/reference/wallets/wallet-api/list-the-balances-of-a-wallet"
     },
     {
       "source": "/reference/assets/account-state/list-claimable-balances-of-an-address",
-      "destination": "/reference/wallets/wallets/list-the-claimable-balances-of-a-wallet"
+      "destination": "/reference/wallets/wallet-api/list-the-claimable-balances-of-a-wallet"
     },
     {
       "source": "/reference/assets/account-state/list-open-offers-of-an-address",
-      "destination": "/reference/wallets/wallets/list-the-open-offers-of-a-wallet"
+      "destination": "/reference/wallets/wallet-api/list-the-open-offers-of-a-wallet"
     },
     {
       "source": "/reference/assets/account-state/list-token-allowances-of-an-address",
-      "destination": "/reference/wallets/wallets/list-the-token-allowances-of-a-wallet"
+      "destination": "/reference/wallets/wallet-api/list-the-token-allowances-of-a-wallet"
     },
     {
       "source": "/reference/assets/tokens/search-the-token-registry",
-      "destination": "/reference/tokens/tokens/search-tokens"
+      "destination": "/reference/tokens/token-api/search-tokens"
     },
     {
       "source": "/reference/assets/tokens/get-a-token-registry-record",
-      "destination": "/reference/tokens/tokens/get-a-token"
+      "destination": "/reference/tokens/token-api/get-a-token"
     },
     {
       "source": "/reference/assets/tokens/list-ranked-holders-of-a-token",
-      "destination": "/reference/tokens/tokens/list-the-holders-of-a-token"
+      "destination": "/reference/tokens/token-api/list-the-holders-of-a-token"
     },
     {
       "source": "/reference/assets/tokens/get-one-holder-and-its-rank",
-      "destination": "/reference/tokens/tokens/get-one-holder-and-its-rank"
+      "destination": "/reference/tokens/token-api/get-one-holder-and-its-rank"
     },
     {
       "source": "/reference/assets/snapshots/start-a-snapshot-job",
