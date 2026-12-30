@@ -1,11 +1,11 @@
 ---
-title: Credit deposits
-sidebarTitle: Credit deposits
-description: Take the deposits of all customers on one Stellar account and credit each of them exactly once, also after an outage of your server.
+title: Credit customer deposits
+sidebarTitle: Credit customer deposits
+description: Take the deposits of all customers on one Stellar account, and credit each of them exactly once.
 ---
 
 An exchange, an anchor or a remittance company often has one Stellar account for the deposits of all its
-customers. Each customer gets a number, and the payment carries it. This recipe credits each deposit to the right customer,
+customers. Each customer gets a number, and the payment carries it. This guide credits each deposit to the right customer,
 once, and puts everything that is not clear aside for a person.
 
 It uses two ways to hear of a deposit, and stores both in one table:
@@ -16,7 +16,7 @@ It uses two ways to hear of a deposit, and stores both in one table:
 
 <Note>
 You expect one payment of a known amount, such as an invoice or an order? Then [Payment Tracking](/payments/overview)
-does this work for you. This recipe is for customers who pay any amount at any time.
+does this work for you. This guide is for customers who pay any amount at any time.
 </Note>
 
 ## Give each customer a number
@@ -51,7 +51,7 @@ import TestnetSetup from '/snippets/testnet-setup.mdx';
 
 <TestnetSetup />
 
-You also need a webhook key (`whk_...`, from **Webhooks > Webhook keys** in the dashboard) and a public HTTPS address of
+You need the Testnet API key (`lum_test_...`) above, a webhook key (`whk_...`, from **Webhooks > Webhook keys** in the dashboard) and a public HTTPS address of
 your server, such as a `cloudflared` tunnel to `localhost:3000`. [Your first webhook](/webhooks/quickstart) shows the
 tunnel step by step.
 
@@ -61,12 +61,9 @@ export RECEIVER_URL='https://paste-your-tunnel-host'
 export ACCOUNT='paste-your-G...-deposit-account'
 ```
 
-When you only try this out, [delete the webhook](/webhooks/lifecycle#delete) at the end.
-
 The answer has the signing secret (`hmac_secret`) only once. The command saves it to `webhook-secret.txt`. To retry a failed create, run it again in the same shell, so
 that it uses the same `CREATE_KEY`:
 
-{/* not-run: creates a webhook */}
 ```bash
 export CREATE_KEY="${CREATE_KEY:-$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)}"
 if [ -e webhook-secret.txt ]; then
@@ -88,6 +85,15 @@ else
 fi
 ```
 
+```json
+{
+  "id": "6f0c1b0a-7d52-4a7e-9a51-0b8f6a1f2c3d",
+  "effective_state": "active",
+  "activation_checkpoint": 6520900,
+  "error": null
+}
+```
+
 ## 2. Run the program
 
 Download the program and the verifier into one folder:
@@ -106,10 +112,10 @@ curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/webhoo
 
 </CodeGroup>
 
-Start it with your tokens and the numbers of two customers. `START_LEDGER` is the first ledger after the webhook began, so that nothing falls between the
+The answer to the create command names the webhook and says that it is `active`. Now start the program with your tokens (here XLM and the USDC of
+Circle on Testnet) and the numbers of two customers. `START_LEDGER` is the first ledger after the webhook began, so that nothing falls between the
 two ways:
 
-{/* not-run: needs the webhook of step 1 */}
 <CodeGroup>
 
 ```bash JavaScript
@@ -117,7 +123,7 @@ two ways:
 export WEBHOOK_SECRET="$(cat webhook-secret.txt)"
 export SUBSCRIPTION_ID="$(jq -r .id subscription.json)"
 export START_LEDGER="$(jq '.activation_checkpoint + 1' subscription.json)"
-export TOKENS='native,USDC:paste-the-issuer' CUSTOMERS='1001,1002'
+export TOKENS='native,USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' CUSTOMERS='1001,1002'
 node deposits.mjs
 ```
 
@@ -126,16 +132,17 @@ node deposits.mjs
 export WEBHOOK_SECRET="$(cat webhook-secret.txt)"
 export SUBSCRIPTION_ID="$(jq -r .id subscription.json)"
 export START_LEDGER="$(jq '.activation_checkpoint + 1' subscription.json)"
-export TOKENS='native,USDC:paste-the-issuer' CUSTOMERS='1001,1002'
+export TOKENS='native,USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' CUSTOMERS='1001,1002'
 python3 deposits.py
 ```
 
 </CodeGroup>
 
-Send a payment to your account with the ID memo `1001`. A few seconds later the program prints a line like this:
+Send a payment to your account with the ID memo `1001`, and another one without a memo. A few seconds later the program prints lines like these:
 
 ```text
 credit 2.0000000 native customer 1001 testnet:... (webhook)
+no_reference 3.0000000 native customer - testnet:... (webhook)
 ```
 
 ## How it decides
@@ -206,6 +213,40 @@ end, so a failed check begins again at the same ledger.
 - **Take your customers from your own table** in place of `CUSTOMERS`.
 - **Compare the sum with the account** once a day, for each token: credits and rows put aside, less payouts and clawbacks, are the balance that the
   [Wallet API](/wallets/overview) shows. Rows with `from_own_account` do not count, and for XLM the fees and the money that the account began with do.
-- **For Mainnet** set `NETWORK=mainnet` and `API_URL=https://api.lumeus.dev`, and create the webhook there with a Mainnet key.
 - **Not for the issuer of the token itself.** Tokens that go back to their issuer are `burn` events, without `to`. See
   [muxed addresses](/webhooks/overview#muxed-addresses).
+
+## On Mainnet
+
+Set `NETWORK=mainnet`, `API_URL` and `WEBHOOKS_URL` to `https://api.lumeus.dev`, and use a `lum_live_...` key and a Mainnet webhook key.
+Webhooks on Mainnet need a [paid plan](/guides/limits). Each delivered event costs 5 credits, and each check of the history 10 for
+every started 100 records. A check every 10 minutes is 144 a day, so at least 1,440 credits.
+
+## Delete the webhook
+
+When you only tried this out, delete the webhook, so that nothing calls your server any more:
+
+```bash
+curl --fail-with-body -sS -D headers.txt "$WEBHOOKS_URL/v1/webhooks/$(jq -r .id subscription.json)" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" > /dev/null
+
+curl --fail-with-body -sS -X DELETE "$WEBHOOKS_URL/v1/webhooks/$(jq -r .id subscription.json)" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  -H "If-Match: $(tr -d '\r' < headers.txt | awk 'tolower($1) == "etag:" {print $2}')" \
+  -H "Idempotency-Key: $(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)" | jq '.subscription | {id, effective_state}'
+rm headers.txt webhook-secret.txt
+```
+
+```json
+{
+  "id": "6f0c1b0a-7d52-4a7e-9a51-0b8f6a1f2c3d",
+  "effective_state": "deleted"
+}
+```
+
+## Next
+
+- [Alert on a low balance](/guides/webhooks/balance-alerts): watch the account that you pay out from.
+- [Track a withdrawal](/guides/payments/track-withdrawal): for payments of a known amount.
+- [Receive and verify](/webhooks/receive): signatures, retries and answers.
+- [Repair missed deliveries](/webhooks/recovery): have failed deliveries sent again.

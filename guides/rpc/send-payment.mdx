@@ -1,0 +1,208 @@
+---
+title: Send money exactly once
+sidebarTitle: Send money exactly once
+description: Pay salaries, aid or a withdrawal, know the final result, and never pay the same person twice.
+---
+
+A payout program that crashes after it sent the money, but before it wrote that down, pays again at the next start. For a payroll,
+an aid programme or an anchor's deposits that is real money lost. This guide sends a payment through [Lumeus RPC](/rpc/overview) in a way that makes a
+second payment impossible, also when the connection breaks at the worst moment.
+
+The trick is the order: sign first, **save the signed transaction**, and only then send it. The network applies the same signed transaction
+at most once, so the program can send it again as often as it wants.
+
+You need a Testnet API key (`lum_test_...`). Lumeus sees only the signed transaction, never your secret key.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+Take a Testnet account that pays and one that receives, for example from the [Stellar Lab](https://lab.stellar.org/account/create). `PAYOUT` is
+your own number for this payment:
+
+```bash
+export SECRET='paste-your-S...-secret-key-of-the-payer'
+export RECEIVER='paste-the-G...-receiver'
+export AMOUNT='12.5'
+export PAYOUT='salary-2026-12-0042'
+```
+
+## 1. Pay
+
+<CodeGroup>
+
+```javascript JavaScript
+// npm install @stellar/stellar-sdk. Save as pay.mjs and run: node pay.mjs
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { Asset, Keypair, Memo, Networks, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
+
+const { RPC_URL, LUMEUS_API_KEY, SECRET, RECEIVER, AMOUNT, PAYOUT } = process.env;
+const server = new rpc.Server(RPC_URL, { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+const file = `${PAYOUT}.json`; // in a real service: a row with a unique key on the payout number
+
+// 1. Sign, and save it before anything is sent.
+if (!existsSync(file)) {
+  const payer = Keypair.fromSecret(SECRET);
+  const account = await server.getAccount(payer.publicKey());
+  const tx = new TransactionBuilder(account, { fee: '10000', networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.payment({ destination: RECEIVER, asset: Asset.native(), amount: AMOUNT }))
+    .addMemo(Memo.text(PAYOUT))
+    .setTimeout(120) // after 2 minutes the network does not take it any more
+    .build();
+  tx.sign(payer);
+  const saved = { hash: Buffer.from(tx.hash()).toString('hex'), envelope: tx.toXDR(), expires: Number(tx.timeBounds.maxTime) };
+  writeFileSync(file, JSON.stringify(saved));
+}
+const { hash, envelope, expires } = JSON.parse(readFileSync(file, 'utf8'));
+const tx = TransactionBuilder.fromXDR(envelope, Networks.TESTNET);
+
+// 2. Ask for the result, and send the same envelope until there is one.
+for (;;) {
+  try {
+    const result = await server.getTransaction(hash);
+    if (result.status === 'SUCCESS') {
+      console.log(`${PAYOUT} is paid in ledger ${result.ledger}, transaction ${hash}`);
+      break;
+    }
+    if (result.status === 'FAILED') {
+      console.log(`${PAYOUT} failed, no money moved: ${result.resultXdr.toXDR('base64')}`);
+      process.exit(1);
+    }
+    if (Number(result.oldestLedgerCloseTime) > expires - 120) {
+      console.log(`${PAYOUT} is too old for RPC. Look up ${hash} in the History API`);
+      process.exit(1);
+    }
+    if (Number(result.latestLedgerCloseTime) > expires) {
+      console.log(`${PAYOUT} came into no ledger in time, no money moved. Delete ${file} to begin again`);
+      process.exit(1);
+    }
+    const sent = await server.sendTransaction(tx);
+    console.log(`sent: ${sent.status}`);
+  } catch (error) {
+    console.log(`no answer: ${error.message}`); // the money may be on its way: ask again
+  }
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+}
+```
+
+```python Python
+# pip install stellar-sdk. Save as pay.py and run: python3 pay.py
+import json
+import os
+import time
+
+from stellar_sdk import Asset, Keypair, Network, SorobanServer, TransactionBuilder
+from stellar_sdk.client.requests_client import RequestsClient
+from stellar_sdk.exceptions import BaseRequestError, SorobanRpcErrorResponse
+
+payout, network = os.environ["PAYOUT"], Network.TESTNET_NETWORK_PASSPHRASE
+server = SorobanServer(
+    os.environ["RPC_URL"],
+    client=RequestsClient(num_retries=0, custom_headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}),
+)
+path = f"{payout}.json"  # in a real service: a row with a unique key on the payout number
+
+# 1. Sign, and save it before anything is sent.
+if not os.path.exists(path):
+    payer = Keypair.from_secret(os.environ["SECRET"])
+    tx = (
+        TransactionBuilder(server.load_account(payer.public_key), network, base_fee=10000)
+        .append_payment_op(os.environ["RECEIVER"], Asset.native(), os.environ["AMOUNT"])
+        .add_text_memo(payout)
+        .set_timeout(120)  # after 2 minutes the network does not take it any more
+        .build()
+    )
+    tx.sign(payer)
+    saved = {"hash": tx.hash_hex(), "envelope": tx.to_xdr(), "expires": tx.transaction.preconditions.time_bounds.max_time}
+    with open(path, "w") as file:
+        json.dump(saved, file)
+with open(path) as file:
+    saved = json.load(file)
+tx = TransactionBuilder.from_xdr(saved["envelope"], network)
+
+# 2. Ask for the result, and send the same envelope until there is one.
+while True:
+    try:
+        result = server.get_transaction(saved["hash"])
+        if result.status.value == "SUCCESS":
+            print(f"{payout} is paid in ledger {result.ledger}, transaction {saved['hash']}")
+            break
+        if result.status.value == "FAILED":
+            print(f"{payout} failed, no money moved: {result.result_xdr}")
+            raise SystemExit(1)
+        if result.oldest_ledger_close_time > saved["expires"] - 120:
+            print(f"{payout} is too old for RPC. Look up {saved['hash']} in the History API")
+            raise SystemExit(1)
+        if result.latest_ledger_close_time > saved["expires"]:
+            print(f"{payout} came into no ledger in time, no money moved. Delete {path} to begin again")
+            raise SystemExit(1)
+        print(f"sent: {server.send_transaction(tx).status.value}", flush=True)
+    except (BaseRequestError, SorobanRpcErrorResponse) as error:
+        print(f"no answer: {error}", flush=True)  # the money may be on its way: ask again
+    time.sleep(5)
+```
+
+</CodeGroup>
+
+Run it twice. The second run finds the saved transaction and pays nothing:
+
+```text
+sent: PENDING
+salary-2026-12-0042 is paid in ledger 6521566, transaction a58f849e218aefd3d94bb45d5a2f42af8e655b047ecebb88eef5e1fd391fc734
+salary-2026-12-0042 is paid in ledger 6521566, transaction a58f849e218aefd3d94bb45d5a2f42af8e655b047ecebb88eef5e1fd391fc734
+```
+
+## 2. Look it up yourself
+
+`getTransaction` gives the result to anyone who has the hash, for about 7 days:
+
+```bash
+curl --fail-with-body -sS "$RPC_URL" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq '{jsonrpc: "2.0", id: 1, method: "getTransaction", params: {hash}}' "$PAYOUT.json")" |
+  jq '.result | {status, ledger, createdAt}'
+```
+
+```json
+{
+  "status": "SUCCESS",
+  "ledger": 6521566,
+  "createdAt": "1798631492"
+}
+```
+
+For older payments ask the [History API](/history/overview#transactions).
+
+## What the answers mean
+
+| Answer | Meaning |
+| --- | --- |
+| `PENDING` or `DUPLICATE` | The node has the transaction. Wait for the result |
+| `TRY_AGAIN_LATER` | The node is busy. The program sends the same envelope again |
+| `ERROR` | The node refused this envelope, for example because another payment used its sequence number. Nothing is lost: the program waits until the time is over and tells you |
+| `SUCCESS` | The receiver has the money |
+| `FAILED` | The transaction is in a ledger, but nothing was paid. Only the fee is gone |
+
+## What can go wrong
+
+- **`FAILED` for a new receiver.** The account does not exist, or it has no trustline for the token. [Check a receiver](/guides/wallets/check-receiver) before
+  you pay.
+- **You sign a new transaction because the first one gave no answer.** That is how people pay twice. Wait until the result is known or the 2 minutes are over.
+- **You start the program again after more than 7 days.** RPC does not know such an old transaction any more, paid or not. The program says so and sends
+  nothing. Look the hash up in the [History API](/history/overview#transactions) before you decide.
+- **Many payments at once.** Transactions of one account must go one after the other. Put up to 100 payments into one transaction, or pay from several accounts.
+- **Another token.** Use `new Asset('USDC', issuer)` in JavaScript and `Asset("USDC", issuer)` in Python, always with the issuer.
+
+## On Mainnet
+
+Set `RPC_URL` to `https://rpc.lumeus.dev`, use a `lum_live_...` key, and `Networks.PUBLIC` or `Network.PUBLIC_NETWORK_PASSPHRASE`. A payment as printed above
+takes four requests and 10 credits: the sequence number of the payer (`getLedgerEntries`, 3), a question (`getTransaction`, 2), sending
+(`sendTransaction`, 3) and the question that brings the result (2). While there is no result, each further round costs 5. An answer over 64 KiB costs 1 more for
+every started 64 KiB. See [RPC methods](/rpc/methods#credits).
+
+## Next
+
+- [Pay the holders of a day](/guides/tokens/record-date): a list that you can pay with this program.
+- [Submit transactions](/rpc/transactions): the same for a contract call.
+- [Last payments of an account](/guides/history/last-payments): see what you paid.

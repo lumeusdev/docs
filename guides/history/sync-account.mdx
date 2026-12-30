@@ -1,29 +1,50 @@
 ---
-title: Sync history to a database
-sidebarTitle: Sync account history
-description: Copy an account's full history into your database, then keep it current. Safe to stop and resume.
+title: Copy an account's history
+sidebarTitle: Copy history to a database
+description: Copy every movement of an account into your database, without a gap, and keep it current.
 ---
 
-Keep a local copy of an account's history that you can query with SQL. The records
-come from the [History API](/history/accounts). The sync walks the history oldest
-first, stores each page of records together with the link to the next page, and
-resumes from that link after a crash or restart. Rerunning it later fetches only the new ledgers.
+Accountants, exchanges and explorers need every movement of an account in their own database. This guide copies the
+history from the [History API](/history/accounts), oldest first. You can stop the program at any point: it goes on
+where it was, and stores no record twice. Run it again later and it brings only what is new.
+
+You need a Testnet API key (`lum_test_...`).
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
 <TestnetSetup />
 
-This recipe syncs a Testnet wallet with a few hundred records:
+This guide copies a small Testnet wallet:
 
 ```bash
-export WALLET='GADH5BQZDLFX5WY5HL5X2C3WVH2HWTMC6IIP22VRFGUQZMVQSBFYD4VK'
+export WALLET='GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5'
+```
+
+One request shows what the program builds on. `range_complete` says whether you have everything. Only then
+`scanned_through_ledger` has the ledger up to which you have it; until then follow `next`:
+
+```bash
+curl --fail-with-body -sS -G "$API_URL/v1/history/accounts/$WALLET" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'order=asc' \
+  --data-urlencode 'limit=3' |
+  jq '{records: (._embedded.records | length), range_complete, scanned_through_ledger, next: ._links.next.href}'
+```
+
+```json
+{
+  "records": 3,
+  "range_complete": false,
+  "scanned_through_ledger": null,
+  "next": "/v1/history/accounts/GD3Z...PCR5?cursor=..."
+}
 ```
 
 ## Tables
 
 Two tables: the events, keyed so a record can never be stored twice, and the
-sync progress per account. The examples run this schema on SQLite so they work
-as pasted; it is also valid PostgreSQL (use `JSONB` for `body` there).
+sync progress per account. The programs use SQLite, so that they work
+as pasted. The tables are also valid PostgreSQL (use `JSONB` for `body` there).
 
 ```sql
 CREATE TABLE IF NOT EXISTS history_events (
@@ -74,7 +95,7 @@ numbers and IDs repeat: start a new database.
 <CodeGroup>
 
 ```javascript JavaScript
-// Node 22.13+ (built-in node:sqlite): save as sync.mjs and run `node sync.mjs`
+// Node 22.13+, which has SQLite. Save as sync.mjs and run: node sync.mjs
 import { DatabaseSync } from 'node:sqlite';
 
 const { API_URL, WALLET, LUMEUS_API_KEY } = process.env;
@@ -140,7 +161,7 @@ console.log(`${n} records in history.db, synced through ledger ${scanned}`);
 ```
 
 ```python Python
-# pip install requests; save as sync.py and run `python sync.py`
+# pip install requests. Save as sync.py and run: python3 sync.py
 import json
 import os
 import sqlite3
@@ -206,7 +227,7 @@ while href:
             "next_href = excluded.next_href, scanned_through_ledger = excluded.scanned_through_ledger",
             (wallet, href, scanned),
         )
-    print(f"stored {len(page['_embedded']['records'])} records, complete={page['range_complete']}")
+    print(f"stored {len(page['_embedded']['records'])} records, complete={str(page['range_complete']).lower()}")
 
 (n,) = db.execute("SELECT count(*) FROM history_events WHERE account = ?", (wallet,)).fetchone()
 print(f"{n} records in history.db, synced through ledger {scanned}")
@@ -214,23 +235,25 @@ print(f"{n} records in history.db, synced through ledger {scanned}")
 
 </CodeGroup>
 
-The first run walks the whole history; a run a minute later fetches only the
-new ledgers:
+The first run copies everything, and a second one a moment later finds nothing new:
 
 ```text
-stored 100 records, complete=false
-stored 100 records, complete=false
-stored 62 records, complete=true
-262 records in history.db, synced through ledger 5331565
-
+stored 10 records, complete=true
+10 records in history.db, synced through ledger 6520813
 stored 0 records, complete=true
-262 records in history.db, synced through ledger 5331569
+10 records in history.db, synced through ledger 6520815
 ```
 
-Then query your copy:
+An account with more records prints a line for each page of 100. Then ask your copy:
 
 ```sql
-SELECT type, count(*) FROM history_events WHERE account = 'GADH5BQZDLFX5WY5HL5X2C3WVH2HWTMC6IIP22VRFGUQZMVQSBFYD4VK' GROUP BY type;
+SELECT type, count(*) FROM history_events WHERE account = 'GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5' GROUP BY type ORDER BY type;
+```
+
+```text
+fee|3
+mint|3
+transfer|4
 ```
 
 ## Keep it current
@@ -244,21 +267,21 @@ For a busy account, raise `limit` to need fewer pages: up to 1,000 on paid plans
 [webhook](/webhooks/overview) or a [stream](/streams/overview); their events have
 the same `id`.
 
-## Credits
+## On Mainnet
 
 On Testnet the sync is free: each page is one request toward your daily Testnet
 cap (10,000 requests on Free), and its size counts toward the
 [daily data cap](/guides/limits#testnet-is-free). A sync every minute that finds nothing new uses 1,440
 requests a day per account.
 
-On Mainnet, the history of an account costs 10 credits per started 100 records (and an
-empty page costs 10). The first run above would cost 30 credits, or up to 90 when its pages
-are older than 90 days. On Free and Starter the first run begins at the oldest ledger of the
+On Mainnet, set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. The history of an
+account costs 10 credits per started 100 records (and an empty page costs 10), or 3 times as much for a page
+with records older than 90 days and at least 30. On Free and Starter the first run begins at the oldest ledger of the
 plan (30 days and one year back). A sync every
 minute costs at least 14,400 credits a day per account, about 432,000 a month,
 so the Free plan's 100,000 credits last about a week for one account and
 Starter's 1,000,000 cover about two accounts. Sync less often, or
-add a [webhook](/webhooks/overview) and sync only to fill gaps. See
+add a [webhook](/webhooks/overview) and copy only to fill gaps. See
 [Limits and credits](/guides/limits).
 
 ## Next

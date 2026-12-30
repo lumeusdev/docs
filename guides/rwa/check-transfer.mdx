@@ -1,0 +1,123 @@
+---
+title: Check a transfer of a fund
+sidebarTitle: Check a transfer of a fund
+description: Know before you send whether the rules of a regulated asset let the transfer through, and who can solve it.
+---
+
+Tokenized funds and bonds have rules: the issuer must approve each holder, and can freeze an account or pause everything. A
+transfer that breaks a rule fails on the network, and the error says little. A broker, a custodian or a distributor asks first. The
+[RWA API](/rwa/transfer-checks) tests every rule, tries the transfer on a Stellar node without sending it, and says which rule decides.
+
+You need a Testnet API key (`lum_test_...`). You need no secret key of the sender.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+Two Testnet funds and two receivers. Each line is one transfer that you plan: the asset, who sends, who receives and how much. Here
+the issuer itself hands out new units:
+
+```bash
+export TRANSFERS='USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4 GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4 GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5 10
+WTGXX:GDGJX6TVOW3DYUO6ONIXJYDPYFHCMYZLPUOL3VFPKKTP7T5COKLAJQNN GDGJX6TVOW3DYUO6ONIXJYDPYFHCMYZLPUOL3VFPKKTP7T5COKLAJQNN GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5 10
+WTGXX:GDGJX6TVOW3DYUO6ONIXJYDPYFHCMYZLPUOL3VFPKKTP7T5COKLAJQNN GDGJX6TVOW3DYUO6ONIXJYDPYFHCMYZLPUOL3VFPKKTP7T5COKLAJQNN GBMPSCK5TUC6UKTT7CCX2TJB7ATVT2JFHF3HC3QF4FAMOM6N3ABXP47T 10'
+```
+
+## Check every transfer
+
+<CodeGroup>
+
+```bash curl
+echo "$TRANSFERS" | while read -r ASSET FROM TO AMOUNT; do
+  curl --fail-with-body -sS "$API_URL/v1/rwa/assets/$ASSET/transfer-checks" \
+    -H "Authorization: Bearer $LUMEUS_API_KEY" \
+    -H 'Content-Type: application/json' \
+    --data "$(jq -n --arg from "$FROM" --arg to "$TO" --arg amount "$AMOUNT" '$ARGS.named')" |
+    jq -r --arg what "${ASSET%%:*} to ${TO:0:4}...${TO: -4}" '.check
+      | "\($what): \(.would_succeed)", (.gates[] | select(.result != "yes") | "  \(.message) Decided by: \(.decided_by)")'
+done
+```
+
+```javascript JavaScript
+// Node 18+. Save as check.mjs and run: node check.mjs
+const { API_URL, TRANSFERS, LUMEUS_API_KEY } = process.env;
+
+for (const line of TRANSFERS.split('\n')) {
+  const [asset, from, to, amount] = line.split(' ');
+  const response = await fetch(new URL(`/v1/rwa/assets/${asset}/transfer-checks`, API_URL), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${LUMEUS_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to, amount }),
+  });
+  const body = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${body.code}: ${body.error}`);
+
+  const { would_succeed: answer, gates } = body.check;
+  console.log(`${asset.split(':')[0]} to ${to.slice(0, 4)}...${to.slice(-4)}: ${answer}`);
+  for (const gate of gates) {
+    if (gate.result !== 'yes') console.log(`  ${gate.message} Decided by: ${gate.decided_by}`);
+  }
+}
+```
+
+```python Python
+# pip install requests. Save as check.py and run: python3 check.py
+import os
+
+import requests
+
+for line in os.environ["TRANSFERS"].split("\n"):
+    asset, sender, receiver, amount = line.split(" ")
+    response = requests.post(
+        f"{os.environ['API_URL']}/v1/rwa/assets/{asset}/transfer-checks",
+        headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+        json={"from": sender, "to": receiver, "amount": amount},
+        timeout=60,
+    )
+    body = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {body['code']}: {body['error']}")
+
+    check = body["check"]
+    print(f"{asset.split(':')[0]} to {receiver[:4]}...{receiver[-4:]}: {check['would_succeed']}")
+    for gate in check["gates"]:
+        if gate["result"] != "yes":
+            print(f"  {gate['message']} Decided by: {gate['decided_by']}")
+```
+
+</CodeGroup>
+
+```text
+USTRY to GD3Z...PCR5: yes
+WTGXX to GD3Z...PCR5: no
+  The receiver is not authorized. Decided by: issuer
+WTGXX to GBMP...P47T: no
+  The receiver has no trustline. Decided by: holder
+```
+
+The first fund approves every trustline by itself. The second one wants to approve each holder, so the same account gets a no there.
+
+## What to do with the answer
+
+| Answer | What to do |
+| --- | --- |
+| `yes` | Send it now. The answer holds for the newest ledger, not for tomorrow |
+| `no`, decided by `holder` | The receiver, or the sender, can solve it: open a trustline, raise its limit, or have enough units |
+| `no`, decided by `issuer` | Only the issuer can approve the account or end a pause. Send the person there |
+| `unknown` | Treat it as a no. A rule could not be read, or the rules and the test on the node do not agree |
+
+## What can go wrong
+
+- **`404 asset_not_covered`.** The rules of this asset are not in our records. The [list of assets](/rwa/assets) shows which are.
+- **A yes, and it still fails.** Something changed in the seconds between. Read the result of your transaction, always.
+- **No legal answer.** The check says what the network will do. Whether a person may buy the fund is for your compliance team.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. Each check costs 15 credits, whatever the answer is.
+
+## Next
+
+- [Send a payment and wait for the result](/guides/rpc/send-payment): the step after a yes.
+- [Transfer checks](/rwa/transfer-checks): every rule, and checks for a past date.
+- [Check a receiver](/guides/wallets/check-receiver): the smaller check for every other token.

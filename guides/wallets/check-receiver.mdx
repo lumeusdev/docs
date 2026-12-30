@@ -1,0 +1,179 @@
+---
+title: Can this account receive it?
+sidebarTitle: Check a receiver
+description: Find out before you pay whether an account can receive a token, and what is missing if not.
+---
+
+On Stellar an account must first agree to hold a token, and some issuers must approve it too. An anchor that pays out a
+remittance, or a company that pays a hundred salaries, wants to know this before it sends: a failed payment costs a fee and a support
+ticket. This guide checks a list of receivers with the [Wallet API](/wallets/balances).
+
+You need a Testnet API key (`lum_test_...`).
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+The sample token is a small Testnet fund whose issuer approves every holder. The five accounts are in five different
+states:
+
+```bash
+export TOKEN='DFUND:GCCVDKGRAWQCJYTWNTFOICT3XMZNG7LXVPILHT4H7HEOWKQKHD7DYVDX'
+export AMOUNT='75'
+
+export RECEIVERS='GCNT2JONPSEBZTV2J4KAI22AK23SCM523WWMQKND3RUNRLYK2IP6KPNX
+GD54HXRUQUEW43UKKRTTX7YREYZERCQVT7OMCLIUQQXZ5Q3T76LCZ7DL
+GAADTMPQYSLJVFMBYSYKXRK7YMRA2IQFTGDGD642DMNOFKKPVZRBAI3P
+GBMPSCK5TUC6UKTT7CCX2TJB7ATVT2JFHF3HC3QF4FAMOM6N3ABXP47T
+GBSE5JT42ZQOSFKG2GQ33CTCTD55OM5KVP3WJVOGLURP7LOGEPISYEV7'
+```
+
+## Look at one answer
+
+Ask for the one token, and always with `include=zero`. Without it, an account that is ready but has none of the token yet looks
+like one that is not ready.
+
+```bash
+curl --fail-with-body -sS -G "$API_URL/v1/wallets/GAADTMPQYSLJVFMBYSYKXRK7YMRA2IQFTGDGD642DMNOFKKPVZRBAI3P/balances" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "asset=$TOKEN" \
+  --data-urlencode 'include=zero' |
+  jq '._embedded.records[0] | {balance, authorized, limit, buying_liabilities}'
+```
+
+```json
+{
+  "balance": "0.0000000",
+  "authorized": true,
+  "limit": "50.0000000",
+  "buying_liabilities": "0.0000000"
+}
+```
+
+`limit` is the most that this account wants to hold. Its owner chose 50, so a payment of 75 would fail.
+
+## Check the whole list
+
+<CodeGroup>
+
+```bash curl
+for RECEIVER in $RECEIVERS; do
+  curl --fail-with-body -sS -G "$API_URL/v1/wallets/$RECEIVER/balances" \
+    -H "Authorization: Bearer $LUMEUS_API_KEY" \
+    --data-urlencode "asset=$TOKEN" \
+    --data-urlencode 'include=zero' |
+    jq -r --arg who "$RECEIVER" --argjson amount "$AMOUNT" '._embedded.records[0] as $line
+      | if .account == null then "no: the account does not exist"
+        elif $line == null then "no: it has no trustline for the token"
+        elif $line.authorized == false then "no: the issuer has not approved it"
+        elif ($line.limit | tonumber) - ($line.balance | tonumber) - ($line.buying_liabilities | tonumber) < $amount
+        then "no: its limit is \($line.limit)"
+        else "yes" end
+      | "\($who[:4])...\($who[-4:]) \(.)"'
+done
+```
+
+```javascript JavaScript
+// Node 18+. Save as receivers.mjs and run: node receivers.mjs
+const { API_URL, TOKEN, AMOUNT, RECEIVERS, LUMEUS_API_KEY } = process.env;
+
+// Classic tokens have 7 decimals. Whole numbers keep every digit.
+const units = (text) => {
+  const [whole, part = ''] = text.split('.');
+  return BigInt(whole + part.padEnd(7, '0'));
+};
+
+async function check(receiver) {
+  const url = new URL(`/v1/wallets/${receiver}/balances`, API_URL);
+  url.search = new URLSearchParams({ asset: TOKEN, include: 'zero' });
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+  const page = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
+
+  const [line] = page._embedded.records;
+  if (page.account === null) return 'no: the account does not exist';
+  if (!line) return 'no: it has no trustline for the token';
+  if (line.authorized === false) return 'no: the issuer has not approved it';
+  const room = units(line.limit) - units(line.balance) - units(line.buying_liabilities);
+  return room < units(AMOUNT) ? `no: its limit is ${line.limit}` : 'yes';
+}
+
+for (const receiver of RECEIVERS.split('\n')) {
+  console.log(`${receiver.slice(0, 4)}...${receiver.slice(-4)} ${await check(receiver)}`);
+}
+```
+
+```python Python
+# pip install requests. Save as receivers.py and run: python3 receivers.py
+import os
+from decimal import Decimal
+
+import requests
+
+token, amount = os.environ["TOKEN"], Decimal(os.environ["AMOUNT"])
+
+
+def check(receiver):
+    response = requests.get(
+        f"{os.environ['API_URL']}/v1/wallets/{receiver}/balances",
+        headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+        params={"asset": token, "include": "zero"},
+        timeout=60,
+    )
+    page = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {page['code']}: {page['error']}")
+
+    if page["account"] is None:
+        return "no: the account does not exist"
+    if not page["_embedded"]["records"]:
+        return "no: it has no trustline for the token"
+    line = page["_embedded"]["records"][0]
+    if line["authorized"] is False:
+        return "no: the issuer has not approved it"
+    room = Decimal(line["limit"]) - Decimal(line["balance"]) - Decimal(line["buying_liabilities"])
+    return f"no: its limit is {line['limit']}" if room < amount else "yes"
+
+
+for receiver in os.environ["RECEIVERS"].split("\n"):
+    print(f"{receiver[:4]}...{receiver[-4:]} {check(receiver)}")
+```
+
+</CodeGroup>
+
+```text
+GCNT...KPNX yes
+GD54...Z7DL no: the issuer has not approved it
+GAAD...AI3P no: its limit is 50.0000000
+GBMP...P47T no: it has no trustline for the token
+GBSE...YEV7 no: the account does not exist
+```
+
+## What to do with a no
+
+| Answer | Who can solve it, and how |
+| --- | --- |
+| The account does not exist | You: create it with a first payment of XLM. An exchange may also have given you a wrong address |
+| No trustline | The receiver: open the trustline in their wallet. Or send a claimable balance, which waits until they do |
+| Not approved | The issuer: only it can approve the account |
+| The limit is too low | The receiver: raise the limit in their wallet |
+
+## What can go wrong
+
+- **The answer grows old.** It holds for the ledger in `read_view`. Ask shortly before you pay, not the day before.
+- **XLM needs no trustline.** For `native` check only that `account` is not `null`.
+- **The issuer itself.** It needs no trustline for its own token: a payment to it destroys the tokens.
+- **Contracts (`C...`).** They have no `account` and no trustline. See
+  [how to read the answer for a contract](/wallets/balances#can-an-account-receive-a-token).
+- **Memos.** Exchanges ask for a memo. Without it the money arrives, but nobody knows whose it is.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. Each receiver costs 5 credits. A
+[browser key](/guides/browser-keys) can call this route too, so a payment form can check the address while your user types.
+
+## Next
+
+- [Send a payment and wait for the result](/guides/rpc/send-payment): the step after a yes.
+- [Check a transfer of a fund](/guides/rwa/check-transfer): for tokens with rules of their own.
+- [Balances](/wallets/balances): every field of the answer.

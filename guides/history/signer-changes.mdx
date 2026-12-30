@@ -1,0 +1,189 @@
+---
+title: Audit an account's signers
+sidebarTitle: Audit account signers
+description: See who can sign for a treasury today, and when each key and threshold changed.
+---
+
+A treasury, a custody account or the account of an issuer is as safe as the keys that can sign for it. This guide
+answers the two questions of an audit: who can sign today, and what changed, when and in which transaction. Run it
+every day and you notice a key that nobody announced.
+
+You need a Testnet API key (`lum_test_...`).
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+The sample is a Testnet treasury where two of three keys must sign. One key was replaced:
+
+```bash
+export TREASURY='GB37DPNLKTNK5NZIDW5F3BKKUHY7GIYII2EJWRIPRT7PKRYH4BR4XSQO'
+```
+
+## 1. Who can sign today
+
+The [Wallet API](/wallets/overview#who-can-sign) has the present state:
+
+```bash
+curl --fail-with-body -sS "$API_URL/v1/wallets/$TREASURY" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" |
+  jq '{thresholds, signers: [.signers[] | {key, weight}]}'
+```
+
+```json
+{
+  "thresholds": {
+    "low": 1,
+    "medium": 2,
+    "high": 2
+  },
+  "signers": [
+    {
+      "key": "GB37DPNLKTNK5NZIDW5F3BKKUHY7GIYII2EJWRIPRT7PKRYH4BR4XSQO",
+      "weight": 1
+    },
+    {
+      "key": "GBERVXSCPSV3Q6JOAW2Y6VERY6UQRWF2UEV2RF7KL2J5EJMKXACW4F7W",
+      "weight": 1
+    },
+    {
+      "key": "GCYRMBMFDQNQBUEV77DXPQBRUGA2XGZVRPPGN7UB7N43JHA2SSTVZ75Z",
+      "weight": 1
+    }
+  ]
+}
+```
+
+Every key counts 1, and a payment needs `medium`, which is 2. So any two of these keys can pay, and any two can
+change the keys (`high`).
+
+## 2. What changed
+
+The [account changes](/history/changes) have each change with its value before and after. The program reads them from the
+oldest to the newest and prints one line for each key and each threshold:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS -G "$API_URL/v1/history/accounts/$TREASURY/changes" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'type=set_options' \
+  --data-urlencode 'order=asc' \
+  --data-urlencode "since=${SINCE:-2026-12-01T00:00:00Z}" \
+  --data-urlencode 'limit=100' > changes.json
+
+jq -r '._embedded.records[]
+  | "\(.closed_at) tx \(.tx_hash) \(.account)" as $where | .set_options
+  | (.signer // empty | "\($where) key \(.key) \(.weight.before) -> \(.weight.after)"),
+    (.master_weight // empty | "\($where) own key \(.before) -> \(.after)"),
+    (.thresholds // {} | to_entries[] | "\($where) \(.key) \(.value.before) -> \(.value.after)")' changes.json
+jq -r '"checked through ledger \(.scanned_through_ledger), complete: \(.range_complete)"' changes.json
+```
+
+```javascript JavaScript
+// Node 18+. Save as audit.mjs and run: node audit.mjs
+const { API_URL, TREASURY, LUMEUS_API_KEY, SINCE = '2026-12-01T00:00:00Z' } = process.env;
+
+const query = new URLSearchParams({ type: 'set_options', order: 'asc', since: SINCE, limit: '100' });
+let href = `/v1/history/accounts/${TREASURY}/changes?${query}`;
+while (href) {
+  const response = await fetch(new URL(href, API_URL), { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+  const page = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
+
+  for (const change of page._embedded.records) {
+    const where = `${change.closed_at} tx ${change.tx_hash} ${change.account}`;
+    const { signer, master_weight: own, thresholds = {} } = change.set_options;
+    if (signer) console.log(`${where} key ${signer.key} ${signer.weight.before} -> ${signer.weight.after}`);
+    if (own) console.log(`${where} own key ${own.before} -> ${own.after}`);
+    for (const [name, t] of Object.entries(thresholds)) console.log(`${where} ${name} ${t.before} -> ${t.after}`);
+  }
+  href = page.range_complete ? null : page._links.next.href;
+  if (!href) console.log(`checked through ledger ${page.scanned_through_ledger}, complete: ${page.range_complete}`);
+}
+```
+
+```python Python
+# pip install requests. Save as audit.py and run: python3 audit.py
+import os
+from urllib.parse import urlencode
+
+import requests
+
+base, treasury = os.environ["API_URL"], os.environ["TREASURY"]
+headers = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
+since = os.environ.get("SINCE", "2026-12-01T00:00:00Z")
+
+query = urlencode({"type": "set_options", "order": "asc", "since": since, "limit": 100})
+href = f"/v1/history/accounts/{treasury}/changes?{query}"
+while href:
+    response = requests.get(base + href, headers=headers, timeout=60)
+    page = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {page['code']}: {page['error']}")
+
+    for change in page["_embedded"]["records"]:
+        where = f"{change['closed_at']} tx {change['tx_hash']} {change['account']}"
+        options = change["set_options"]
+        if signer := options.get("signer"):
+            print(f"{where} key {signer['key']} {signer['weight']['before']} -> {signer['weight']['after']}")
+        if own := options.get("master_weight"):
+            print(f"{where} own key {own['before']} -> {own['after']}")
+        for name, t in options.get("thresholds", {}).items():
+            print(f"{where} {name} {t['before']} -> {t['after']}")
+    href = None if page["range_complete"] else page["_links"]["next"]["href"]
+    if not href:
+        print(f"checked through ledger {page['scanned_through_ledger']}, complete: true")
+```
+
+</CodeGroup>
+
+Hashes and keys are shortened here:
+
+```text
+2026-12-30T10:45:57Z tx 81c4...7bcf GB37...XSQO key GBSE...YEV7 0 -> 1
+2026-12-30T10:45:57Z tx 81c4...7bcf GB37...XSQO key GCYR...Z75Z 0 -> 1
+2026-12-30T10:45:57Z tx 81c4...7bcf GB37...XSQO low 0 -> 1
+2026-12-30T10:45:57Z tx 81c4...7bcf GB37...XSQO medium 0 -> 2
+2026-12-30T10:45:57Z tx 81c4...7bcf GB37...XSQO high 0 -> 2
+2026-12-30T10:46:02Z tx e603...bb21 GB37...XSQO key GBER...4F7W 0 -> 1
+2026-12-30T10:46:07Z tx 6a88...2650 GB37...XSQO key GBSE...YEV7 1 -> 0
+checked through ledger 6520813, complete: true
+```
+
+Read it like a story: two keys were added and two of three became necessary. Five seconds later a new key came, and then the
+first one went. A weight of 0 means that the key is no signer.
+
+## 3. Repeat it every day
+
+Save the ledger of the last line, and begin the next run one ledger later:
+
+```bash
+export SINCE="$(( $(curl --fail-with-body -sS -G "$API_URL/v1/history/accounts/$TREASURY/changes" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'type=set_options' | jq .scanned_through_ledger) + 1 ))"
+echo "$SINCE"
+```
+
+Run the program again. When it prints only its last line, nothing changed.
+
+## What can go wrong
+
+- **A change on another account.** The list also has changes where your account is a signer of somebody else. The
+  address after the hash says whose account it is.
+- **The list has a beginning.** Without `since` it starts at `coverage.from_ledger` in the answer. An earlier
+  `since` answers `409 history_unavailable` and names the first ledger that you can ask for.
+- **A one-time key.** The network removes a `preauth_tx` signer by itself when its transaction runs, and this is no
+  operation. The first step always shows the keys of today.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. The signers of today cost 5 credits. A page of
+changes costs 10 for every started 100 records that we looked at. How far back you can read depends on
+[your plan](/guides/limits#plan-limits).
+
+## Next
+
+- [Account changes](/history/changes): every type of change, also trustlines and approvals.
+- [Accounts of a signer](/guides/wallets/signer-accounts): the other way round, from a key to its accounts.
+- [Copy an account's history](/guides/history/sync-account): the payments of the same account.

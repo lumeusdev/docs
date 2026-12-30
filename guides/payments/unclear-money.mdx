@@ -1,0 +1,208 @@
+---
+title: Clear up unclear money
+sidebarTitle: Clear up unclear money
+description: Find payments that came short or without a memo, and assign them to the right transfer.
+---
+
+People forget the memo, and exchanges take their fee out of the amount. A remittance company with thousands of
+transfers a day needs a short list each morning: what came in that does not fit, and where does it belong? This guide makes that list with
+[Payment Tracking](/payments/matching) and settles both cases.
+
+You need a Testnet API key (`lum_test_...`) that may write.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+```bash
+export ADDRESS='paste-your-G...-receiving-account'
+```
+
+## 1. Make two transfers
+
+To have something to clear up, expect two transfers of 10 XLM, each with a memo of its own:
+
+```bash
+export RUN="$(date +%s)"
+for N in 1 2; do
+  curl --fail-with-body -sS -X POST "$API_URL/v1/payments" \
+    -H "Authorization: Bearer $LUMEUS_API_KEY" \
+    -H 'Content-Type: application/json' \
+    --data "$(jq -n --arg n "$N" '{order_id: "transfer-\(env.RUN)-\($n)", address: env.ADDRESS, memo_type: "id", memo: (env.RUN + $n),
+      token: "native", amount: "10", expires_at: (now + 3600 | floor | todate)}')" > "transfer-$N.json"
+  jq -r '"\(.order_id) waits for \(.amount) with the memo \(.memo)"' "transfer-$N.json"
+done
+```
+
+```text
+transfer-1798629300-1 waits for 10.0000000 with the memo 17986293001
+transfer-1798629300-2 waits for 10.0000000 with the memo 17986293002
+```
+
+Now make the two mistakes from any Testnet wallet: send **6** XLM with the first memo, and send **10** XLM **without** a memo.
+
+## 2. Make the list
+
+One part are payments that have some money but not enough, the other is money that fits no payment. For the second part the program looks for a
+waiting transfer with the same token and amount, and proposes it:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS -G "$API_URL/v1/payments" -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "address=$ADDRESS" --data-urlencode 'status=partly_paid' --data-urlencode 'limit=100' > short.json
+curl --fail-with-body -sS -G "$API_URL/v1/payments" -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "address=$ADDRESS" --data-urlencode 'status=waiting' --data-urlencode 'limit=100' > waiting.json
+curl --fail-with-body -sS -G "$API_URL/v1/payments/unmatched" -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "address=$ADDRESS" --data-urlencode 'limit=100' > unmatched.json
+
+jq -r '._embedded.records[] | "SHORT \(.order_id): \(.amount_received) of \(.amount)"' short.json
+jq -r --slurpfile waiting waiting.json '._embedded.records[] as $money
+  | [$waiting[0]._embedded.records[] | select(.token == $money.token and .amount_raw == $money.amount_raw)] as $fits
+  | "UNCLEAR \($money.amount) \($money.token) (\($money.reason)) \($money.event_id)",
+    (if ($fits | length) == 1 then "  could be \($fits[0].order_id), \($fits[0].id)" else "  \($fits | length) transfers fit, ask the payer" end)' unmatched.json
+```
+
+```javascript JavaScript
+// Node 18+. Save as desk.mjs and run: node desk.mjs
+const { API_URL, ADDRESS, LUMEUS_API_KEY } = process.env;
+
+async function list(path, filter) {
+  const records = [];
+  let href = `${path}?${new URLSearchParams({ address: ADDRESS, limit: '100', ...filter })}`;
+  while (href) {
+    const response = await fetch(new URL(href, API_URL), { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+    const page = await response.json();
+    if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
+    records.push(...page._embedded.records);
+    href = page._links.next?.href;
+  }
+  return records;
+}
+
+for (const p of await list('/v1/payments', { status: 'partly_paid' })) {
+  console.log(`SHORT ${p.order_id}: ${p.amount_received} of ${p.amount}`);
+}
+
+const waiting = await list('/v1/payments', { status: 'waiting' });
+for (const money of await list('/v1/payments/unmatched')) {
+  console.log(`UNCLEAR ${money.amount} ${money.token} (${money.reason}) ${money.event_id}`);
+  const fits = waiting.filter((p) => p.token === money.token && p.amount_raw === money.amount_raw);
+  console.log(fits.length === 1
+    ? `  could be ${fits[0].order_id}, ${fits[0].id}`
+    : `  ${fits.length} transfers fit, ask the payer`);
+}
+```
+
+```python Python
+# pip install requests. Save as desk.py and run: python3 desk.py
+import os
+
+import requests
+
+
+def listing(path, **filters):
+    records, url = [], os.environ["API_URL"] + path
+    params = {"address": os.environ["ADDRESS"], "limit": 100, **filters}
+    while url:
+        response = requests.get(
+            url, params=params, headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}, timeout=60
+        )
+        page = response.json()
+        if not response.ok:
+            raise SystemExit(f"{response.status_code} {page['code']}: {page['error']}")
+        records += page["_embedded"]["records"]
+        following, params = page["_links"].get("next"), None
+        url = os.environ["API_URL"] + following["href"] if following else None
+    return records
+
+
+for p in listing("/v1/payments", status="partly_paid"):
+    print(f"SHORT {p['order_id']}: {p['amount_received']} of {p['amount']}")
+
+waiting = listing("/v1/payments", status="waiting")
+for money in listing("/v1/payments/unmatched"):
+    print(f"UNCLEAR {money['amount']} {money['token']} ({money['reason']}) {money['event_id']}")
+    fits = [p for p in waiting if (p["token"], p["amount_raw"]) == (money["token"], money["amount_raw"])]
+    if len(fits) == 1:
+        print(f"  could be {fits[0]['order_id']}, {fits[0]['id']}")
+    else:
+        print(f"  {len(fits)} transfers fit, ask the payer")
+```
+
+</CodeGroup>
+
+```text
+SHORT transfer-1798629300-1: 6.0000000 of 10.0000000
+UNCLEAR 10.0000000 native (no_reference) testnet:6521130:42
+  could be transfer-1798629300-2, pay_zmyrsbffbrbuii4p4jvk372kgi
+```
+
+The same amount is a hint and no proof. Ask the payer for the hash of the transaction before you go on, or compare `from` with an address that you
+know. You cannot undo an assignment.
+
+## 3. Assign the money without a memo
+
+Take the event from the list and give it to the second transfer:
+
+```bash
+export EVENT_ID="$(curl --fail-with-body -sS -G "$API_URL/v1/payments/unmatched" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "address=$ADDRESS" --data-urlencode 'reason=no_reference' | jq -r '._embedded.records[0].event_id')"
+
+curl --fail-with-body -sS -X POST "$API_URL/v1/payments/$(jq -r .id transfer-2.json)/match" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq -n '{event_id: env.EVENT_ID}')" |
+  jq '{status, amount_received, by_hand: .payments[0].matched_by_hand}'
+```
+
+```json
+{
+  "status": "paid",
+  "amount_received": "10.0000000",
+  "by_hand": true
+}
+```
+
+## 4. Get the rest of the short one
+
+Tell the first payer what is missing. Another **4** XLM with the same memo adds up, and nobody has to do anything by hand:
+
+```bash
+until curl --fail-with-body -sS "$API_URL/v1/payments/$(jq -r .id transfer-1.json)" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" | jq -e 'if .status == "paid" then {status, amount_received, payment_count} else empty end'; do
+  sleep 3
+done
+```
+
+```json
+{
+  "status": "paid",
+  "amount_received": "10.0000000",
+  "payment_count": 2
+}
+```
+
+## What to do with the other cases
+
+| You see | What to do |
+| --- | --- |
+| `overpaid` | Go on, and send the difference back or keep it as credit |
+| `expired` with `amount_received` above zero | The rest never came. Send it back, or ask |
+| `paid_late` | Go on only if your rate still holds |
+| `wrong_token` in the list | Look at the issuer. Often it is a worthless token with a known name |
+| `unknown_reference` | A typing mistake in the memo. Compare it with your open transfers |
+
+Before you send money back, ask the payer for an address. `from` can be the shared account of an exchange.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. Each page of a list costs 5 credits, a new payment 10 and an
+assignment 10. This list once a day costs 15, as long as every part fits on one page.
+
+## Next
+
+- [How payments are matched](/payments/matching): every reason, and what counts.
+- [Track a withdrawal](/guides/payments/track-withdrawal): the normal case.
+- [Credit customer deposits](/guides/webhooks/credit-deposits): for customers who pay any amount at any time.

@@ -9,7 +9,8 @@ and Testnet.
 | Path | Content |
 | --- | --- |
 | `index.mdx`, `quickstart.mdx` | Home page and quickstart |
-| `guides/` | Authentication, browser keys, plans and billing, limits, rate limits, errors, health checks, idempotency |
+| `guides/*.mdx` | Authentication, browser keys, plans and billing, limits, rate limits, errors, health checks, idempotency |
+| `guides.mdx`, `guides/<product>/` | Guides: complete tasks for each product, with code that runs on Testnet |
 | `history/` | History API: decoded account, token, contract and transaction history |
 | `tokens/`, `wallets/` | Token API and Wallet API: token registry, ranked holders, snapshots, balances, account state |
 | `webhooks/` | Webhooks: first webhook, receiving and verifying deliveries, balance events, subscriptions |
@@ -17,7 +18,6 @@ and Testnet.
 | `payments/` | Payment Tracking: create payments, match incoming money |
 | `rwa/` | RWA API: real-world assets, holders, supply, permissions, exports and reports |
 | `rpc/` | RPC: authenticated Stellar JSON-RPC, methods, SDKs, sending transactions |
-| `recipes/` | Task recipes in curl, JavaScript and Python |
 | `agents/` | Using Lumeus with coding agents |
 | `api/rpc/` | Reference page for each JSON-RPC method |
 | `api-reference/` | OpenAPI documents for the API reference |
@@ -51,7 +51,7 @@ To report a security vulnerability, email
 ## Contributing
 
 Pull requests are welcome for corrections, clearer explanations and new
-recipes.
+guides.
 
 1. Fork the repository and create a branch from `main`.
 2. Edit the MDX pages, using the components already used across the site

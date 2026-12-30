@@ -1,0 +1,167 @@
+---
+title: Follow a smart contract
+sidebarTitle: Follow a smart contract
+description: React to the events of a DeFi contract as they happen, starting from any moment of the last 7 days.
+---
+
+A lending app must act when a price moves, an explorer shows what a contract does, and a bot waits for one event. All of them follow a
+smart contract. This guide follows a price oracle, the contract that tells other contracts what Bitcoin costs: first its past with the
+[History API](/history/contract-events), then what is new with [Streams](/streams/overview).
+
+You need a Testnet API key (`lum_test_...`), and a secret one.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+The sample is the Testnet oracle of [Reflector](https://reflector.network). It publishes new prices every 5 minutes:
+
+```bash
+export CONTRACT='CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63'
+```
+
+## 1. Look at its last events
+
+Before you write code, see what the contract sends. `type` is the name of the event, and `topics` and `data` are already
+decoded. The history of a contract needs a start; the newest events come first:
+
+```bash
+curl --fail-with-body -sS -G "$API_URL/v1/history/contracts/$CONTRACT" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'since=2026-12-30T00:00:00Z' \
+  --data-urlencode 'limit=3' > events.json
+jq '._embedded.records[0] | {ledger, type, topics, data: {update_data: .data.update_data[:2]}}' events.json
+```
+
+```json
+{
+  "ledger": 6521013,
+  "type": "REFLECTOR",
+  "topics": [
+    "REFLECTOR",
+    "update",
+    "1798628700000"
+  ],
+  "data": {
+    "update_data": [
+      ["BTC", "4881036365433095898"],
+      ["ETH", "158029093367804044"]
+    ]
+  }
+}
+```
+
+This contract sends pairs of a name and a price with 14 decimals. Large numbers come as text, so that no digit is lost.
+
+## 2. Choose where to begin
+
+A stream begins now, or after the `cursor` that you send. `paging_token` of an event in the history is such a cursor. This one
+is the third newest event, so you will see two events at once and need not wait:
+
+```bash
+export CURSOR="$(jq -r '._embedded.records[2].paging_token' events.json)"
+echo "$CURSOR"
+```
+
+```text
+0028007155319832576-0000000000
+```
+
+## 3. Follow it
+
+<CodeGroup>
+
+```bash curl
+curl -N --fail-with-body -sS -G "$API_URL/v1/stream" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "contract=$CONTRACT" \
+  --data-urlencode 'event_type=REFLECTOR' \
+  --data-urlencode "cursor=$CURSOR" |
+  jq --unbuffered -Rr 'select(startswith("data: ")) | .[6:] | fromjson | .event // empty
+    | (.data.update_data[] | select(.[0] == "BTC") | .[1] | tonumber / 1e12 | round / 100) as $price
+    | "\(.closed_at) ledger \(.ledger) BTC \($price)"'
+```
+
+```javascript JavaScript
+// npm install ws. Save as follow.mjs and run: node follow.mjs
+import WebSocket from 'ws';
+
+const { API_URL, CONTRACT, CURSOR, LUMEUS_API_KEY } = process.env;
+const url = new URL('/v1/stream', API_URL.replace('https:', 'wss:'));
+url.search = new URLSearchParams({ contract: CONTRACT, event_type: 'REFLECTOR', cursor: CURSOR });
+
+const stream = new WebSocket(url, { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+
+stream.on('message', (data) => {
+  const frame = JSON.parse(data);
+  if (frame.type === 'event') {
+    const { closed_at, ledger, data: { update_data: prices } } = frame.event;
+    const btc = BigInt(Object.fromEntries(prices).BTC); // 14 decimals
+    console.log(`${closed_at} ledger ${ledger} BTC ${Number(btc / 10n ** 12n) / 100}`);
+  } else if (frame.type === 'error') {
+    console.error(frame.code, frame.message); // the last frame
+  }
+});
+stream.on('error', (error) => console.error(error.message));
+stream.on('close', (code) => console.log('closed', code));
+```
+
+```python Python
+# pip install websocket-client. Save as follow.py and run: python3 follow.py
+import json
+import os
+from decimal import Decimal
+from urllib.parse import urlencode
+
+import websocket
+
+query = urlencode({"contract": os.environ["CONTRACT"], "event_type": "REFLECTOR", "cursor": os.environ["CURSOR"]})
+stream = websocket.create_connection(
+    f"{os.environ['API_URL'].replace('https:', 'wss:')}/v1/stream?{query}",
+    header=[f"Authorization: Bearer {os.environ['LUMEUS_API_KEY']}"],
+    timeout=60,
+)
+
+while message := stream.recv():  # empty when the stream is closed
+    frame = json.loads(message)
+    if frame["type"] == "event":
+        event = frame["event"]
+        btc = Decimal(dict(event["data"]["update_data"])["BTC"]).scaleb(-14)
+        print(f"{event['closed_at']} ledger {event['ledger']} BTC {btc:.2f}", flush=True)
+    elif frame["type"] == "error":
+        print(frame["code"], frame["message"], flush=True)  # the last frame
+```
+
+</CodeGroup>
+
+Two events of the past come at once, and then a new line every 5 minutes:
+
+```text
+2026-12-30T11:00:27Z ledger 6520953 BTC 48771.90
+2026-12-30T11:05:27Z ledger 6521013 BTC 48810.36
+```
+
+## Your own contract
+
+Set `CONTRACT` to your contract and `event_type` to the name of the event, such as `swap` or `deposit`. Leave `event_type` out to get
+all of them. If your contract names a user in its events, the History API finds the past events of that user:
+[contract events by address](/history/contract-events).
+
+## What can go wrong
+
+- **Nothing comes.** The contract may just be quiet. Look at its past with the first step, and at the exact spelling of `type`.
+- **`data` looks different.** Its shape is the choice of the contract, and an upgrade can change it. Check what you read before you act on it.
+- **Events of one transaction.** One call can send several events. They have the same `tx_hash`.
+- **The connection ends.** Save the last `cursor` and go on from it, as in [Go on after a break](/guides/streams/no-gaps).
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev`, use a `lum_live_...` key and the Mainnet address of the contract. An open stream costs 1 credit
+every 5 minutes while it is quiet, about 8,640 in 30 days. A busy contract costs 1 for every started 100 events. A page of its
+history costs 25 for every started 100 records.
+
+## Next
+
+- [Go on after a break](/guides/streams/no-gaps): store events so that none is lost.
+- [Read contract events page by page](/guides/rpc/contract-events): the same with the standard methods of Stellar RPC.
+- [Event fields](/history/events): how topics and data are decoded.

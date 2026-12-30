@@ -1,7 +1,7 @@
 // Credits the deposits of many customers who all pay to one Stellar account. Each customer has
 // a number of their own, sent as a muxed address or as an ID memo.
 //
-// Node 24+, no dependencies. Save it next to verify-webhook.mjs. https://docs.lumeus.dev/recipes/credit-deposits
+// Node 24+, no dependencies. Save it next to verify-webhook.mjs. https://docs.lumeus.dev/guides/webhooks/credit-deposits
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { verifyWebhook } from './verify-webhook.mjs';

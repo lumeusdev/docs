@@ -67,10 +67,10 @@ You issue a token, and need its supply, its holders and its movements.
 | Step | Page | Product |
 | --- | --- | --- |
 | Read the supply and see how your token appears to others | [Token registry](/tokens/registry) | Token API |
-| List its holders | [Top holders](/recipes/top-holders) | Token API |
+| List its holders | [Top holders](/guides/tokens/top-holders) | Token API |
 | Hear when it is issued, sent or clawed back | [What you can receive](/webhooks/overview#what-you-can-receive) | Webhooks |
 | Hear about redemptions: watch `burn`, without a direction | [Amount and direction](/webhooks/overview#amount-and-direction) | Webhooks |
-| Reward the holders of a past day | [Airdrop snapshot](/recipes/airdrop-snapshot) | Token API |
+| Reward the holders of a past day | [Pay the holders of a day](/guides/tokens/record-date) | Token API |
 
 ## Tokenized Funds and Treasuries
 
@@ -100,7 +100,7 @@ You run a protocol, a bot or a keeper that lives from contract events.
 
 | Step | Page | Product |
 | --- | --- | --- |
-| Follow the events of a contract | [Follow contract events](/recipes/watch-contract) | History API |
+| Follow the events of a contract | [Follow a smart contract](/guides/streams/contract-events) | Streams, History API |
 | React as soon as something happens | [Your first stream](/streams/quickstart) | Streams |
 | Find the contract events that name a user | [Contract events by address](/history/contract-events) | History API |
 | See what a call would do before you sign it | [simulateTransaction](/api/rpc/simulateTransaction) | RPC |
@@ -124,9 +124,9 @@ You show people what they have, what moved and what they can send.
 | Step | Page | Product |
 | --- | --- | --- |
 | Show what an address holds and can spend | [Balances](/wallets/balances) | Wallet API |
-| List its payments, newest first | [Last payments](/recipes/last-payments) | History API |
+| List its payments, newest first | [Last payments](/guides/history/last-payments) | History API |
 | Name each token and warn about imitations | [Token registry](/tokens/registry) | Token API |
-| Tell your user when money arrives | [Balance alerts](/recipes/balance-alerts) | Webhooks |
+| Tell your user when money arrives | [See payments arrive live](/guides/streams/live-payments) | Webhooks |
 | Send a payment | [Submit transactions](/rpc/transactions) | RPC |
 | Read data from a web page | [Browser keys](/guides/browser-keys) | History, Token, Wallet, RWA, RPC |
 
@@ -138,7 +138,7 @@ You need pages or a database with everything that happened.
 | --- | --- | --- |
 | Fill the page of an address, a token or a contract | [Routes](/history/overview#routes) | History API |
 | Search tokens by code or name | [Token registry](/tokens/registry) | Token API |
-| Copy every movement of an account into your database | [Sync account history](/recipes/sync-account) | History API |
+| Copy every movement of an account into your database | [Copy an account's history](/guides/history/sync-account) | History API |
 | Read whole ledgers | [getLedgers](/api/rpc/getLedgers) | RPC |
 | Read the holders of a token at a past ledger | [Snapshots](/tokens/snapshots) | Token API |
 
@@ -162,5 +162,5 @@ depends on how your program runs.
 ## Next
 
 - [Quickstart](/quickstart): a free Testnet key and your first request.
-- [Recipes](/recipes): complete tasks to copy.
+- [Guides](/guides): complete tasks to copy.
 - [Set up with an agent](/agents/overview): let your coding agent pick the product with you.

@@ -1,24 +1,24 @@
 ---
-title: Page through RPC events
-sidebarTitle: RPC event pages
-description: Read a contract's recent events with getEvents, page with the cursor, and keep up with new ledgers.
+title: Read contract events by RPC
+sidebarTitle: Read contract events by RPC
+description: Read a contract's events of the last days page by page with getEvents, and keep up with new ones.
 ---
 
-Stellar RPC's `getEvents` returns contract events from its recent window (up
-to about 7 days on Lumeus RPC; `getHealth` returns the oldest ledger). This
-recipe reads a contract's events from a start ledger, pages with `cursor`, and
-keeps polling for new ones. For events older than the RPC window, use
-[Follow a contract's events](/recipes/watch-contract) on the History API. When your code should react to each event at once, use
-[Webhooks](/webhooks/overview) or [Streams](/streams/overview) instead of polling.
+You have a program that already speaks the standard methods of Stellar RPC, for example an indexer of a DeFi app or the backend of an explorer, and it
+must not miss an event. This guide reads the events of a contract with `getEvents`, goes on page by page with the cursor, and then keeps up with new
+ledgers. RPC has about the last 7 days. For older events, or to get each one at once, see
+[Follow a smart contract](/guides/streams/contract-events).
+
+You need a Testnet API key (`lum_test_...`).
 
 import TestnetSetup from '/snippets/testnet-setup.mdx';
 
 <TestnetSetup />
 
-This recipe uses a busy Testnet contract:
+The sample is the Testnet price oracle of [Reflector](https://reflector.network), which sends an event every 5 minutes:
 
 ```bash
-export CONTRACT='CAYPAQDKNWMHRATKU5DQ327VDHVRSIVK7UGVWT2A5SUZCUFTLUHXH2JA'
+export CONTRACT='CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63'
 ```
 
 ## Read and page
@@ -33,26 +33,26 @@ rpc() {
     --data "$1"
 }
 
-# Start 100 ledgers (about 8 minutes) back from the newest ledger.
+# Start 300 ledgers (about 25 minutes) back from the newest ledger.
 LATEST=$(rpc '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | jq .result.latestLedger)
 
-PAGE=$(rpc "$(jq -nc --argjson start "$((LATEST - 100))" --arg contract "$CONTRACT" '{
+PAGE=$(rpc "$(jq -nc --argjson start "$((LATEST - 300))" --arg contract "$CONTRACT" '{
   jsonrpc: "2.0", id: 2, method: "getEvents",
   params: {startLedger: $start, xdrFormat: "json",
-           filters: [{type: "contract", contractIds: [$contract]}], pagination: {limit: 5}}}')")
-echo "$PAGE" | jq -c '.result.events[] | [.ledger, .topicJson[0].symbol, .id]'
+           filters: [{type: "contract", contractIds: [$contract]}], pagination: {limit: 2}}}')")
+echo "$PAGE" | jq -r '.result.events[] | "\(.ledger) \(.topicJson[0].symbol) \(.id)"'
 
 # Next page: the same filters, the cursor instead of startLedger.
 CURSOR=$(echo "$PAGE" | jq -r .result.cursor)
 rpc "$(jq -nc --arg cursor "$CURSOR" --arg contract "$CONTRACT" '{
   jsonrpc: "2.0", id: 3, method: "getEvents",
   params: {xdrFormat: "json", filters: [{type: "contract", contractIds: [$contract]}],
-           pagination: {cursor: $cursor, limit: 5}}}')" \
-  | jq -c '.result.events[] | [.ledger, .topicJson[0].symbol, .id]'
+           pagination: {cursor: $cursor, limit: 2}}}')" \
+  | jq -r '.result.events[] | "\(.ledger) \(.topicJson[0].symbol) \(.id)"'
 ```
 
 ```javascript JavaScript
-// Node 18+: save as rpc-events.mjs and run `node rpc-events.mjs` (Ctrl-C to stop)
+// Node 18+. Save as rpc-events.mjs and run: node rpc-events.mjs (Ctrl+C to stop)
 const { RPC_URL, CONTRACT, LUMEUS_API_KEY } = process.env;
 const sleep = (s) => new Promise((resolve) => setTimeout(resolve, s * 1000));
 
@@ -78,7 +78,7 @@ async function rpc(method, params) {
 
 const filters = [{ type: 'contract', contractIds: [CONTRACT] }];
 const { latestLedger } = await rpc('getHealth');
-let params = { startLedger: latestLedger - 100, filters, xdrFormat: 'json', pagination: { limit: 100 } };
+let params = { startLedger: latestLedger - 300, filters, xdrFormat: 'json', pagination: { limit: 100 } };
 
 for (;;) {
   const page = await rpc('getEvents', params);
@@ -90,7 +90,7 @@ for (;;) {
 ```
 
 ```python Python
-# pip install requests; save as rpc_events.py and run `python rpc_events.py` (Ctrl-C to stop)
+# pip install requests. Save as rpc_events.py and run: python3 rpc_events.py (Ctrl+C to stop)
 import os
 import time
 
@@ -123,7 +123,7 @@ def rpc(method, params=None):
 
 filters = [{"type": "contract", "contractIds": [contract]}]
 latest = rpc("getHealth")["latestLedger"]
-params = {"startLedger": latest - 100, "filters": filters, "xdrFormat": "json", "pagination": {"limit": 100}}
+params = {"startLedger": latest - 300, "filters": filters, "xdrFormat": "json", "pagination": {"limit": 100}}
 
 while True:
     page = rpc("getEvents", params)
@@ -138,37 +138,47 @@ while True:
 </CodeGroup>
 
 ```text
-6510612 settled 0027962865617092608-0000000000
-6510612 rested 0027962865617092608-0000000001
-6510612 settled 0027962865617092608-0000000002
+6521313 REFLECTOR 0028008826062262272-0000000000
+6521374 REFLECTOR 0028009088055025664-0000000000
+6521433 REFLECTOR 0028009341458214912-0000000000
 ```
 
-One event with `xdrFormat: "json"`, trimmed:
+The curl commands read two pages of 2 events and stop. The programs go on until you stop them.
+
+## Look at one event
+
+With `xdrFormat: "json"` topics and values are readable:
+
+```bash
+curl --fail-with-body -sS "$RPC_URL" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq -nc --argjson start "$(curl --fail-with-body -sS "$RPC_URL" -H "Authorization: Bearer $LUMEUS_API_KEY" \
+    -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | jq '.result.latestLedger - 300')" '{
+    jsonrpc: "2.0", id: 2, method: "getEvents",
+    params: {startLedger: $start, xdrFormat: "json",
+             filters: [{type: "contract", contractIds: [env.CONTRACT]}], pagination: {limit: 1}}}')" |
+  jq '.result.events[0] | {type, ledger, ledgerClosedAt, id, txHash, topicJson}'
+```
 
 ```json
 {
   "type": "contract",
-  "ledger": 6510612,
-  "ledgerClosedAt": "2026-12-29T20:38:41Z",
-  "contractId": "CAYPAQDKNWMHRATKU5DQ327VDHVRSIVK7UGVWT2A5SUZCUFTLUHXH2JA",
-  "id": "0027962865617092608-0000000000",
-  "txHash": "02cc1120bd7d9449c2423b7ba7e4461eaf35f4be0d1e4523a0c674c1ade80fed",
+  "ledger": 6521313,
+  "ledgerClosedAt": "2026-12-30T11:30:27Z",
+  "id": "0028008826062262272-0000000000",
+  "txHash": "a3ced159f785f3558a732400b77c2fdafb91e81bf151a087f708643219c9b28e",
   "topicJson": [
-    { "symbol": "settled" },
-    { "u32": 0 }
-  ],
-  "valueJson": {
-    "vec": [
-      { "address": "GDBXA45UBW2O3UH2RJOCOBXRGEMIP5745RQRINZZ2WHKECHHKKUWDOBH" },
-      { "u64": "1789072642035" },
-      { "u64": "0" },
-      { "u64": "169" }
-    ]
-  }
+    { "symbol": "REFLECTOR" },
+    { "symbol": "update" },
+    { "u64": "1798630200000" }
+  ]
 }
 ```
 
-## Rules
+What the contract says is in `valueJson`. The [History API](/history/contract-events) gives the same events with plain names and values.
+
+## What can go wrong
 
 - Send `startLedger` on the first call only. Later calls send
   `pagination.cursor` from the previous result and repeat the same `filters`.
@@ -185,20 +195,14 @@ One event with `xdrFormat: "json"`, trimmed:
 
 See [RPC methods](/rpc/methods) for the filter limits and the page size.
 
-## Credits
+## On Mainnet
 
-On Testnet the follower is free: it costs 0 credits, and its 2,880 calls a day
-(one poll every 30 seconds) count toward the
-[daily Testnet cap](/guides/limits#testnet-is-free) (10,000 requests on Free).
-
-On Mainnet, `getEvents` costs 2 credits plus 1 credit per started 64 KiB of
-response, so each poll costs at least 3. Polling every 30 seconds costs at
-least 8,640 credits a day, about 259,000 a month: more than the Free plan's
-100,000, so poll less often on Free or use Starter. See
-[RPC methods](/rpc/methods#credits).
+Set `RPC_URL` to `https://rpc.lumeus.dev`, use a `lum_live_...` key and the Mainnet address of the contract. `getEvents` costs 2 credits plus 1 for
+every started 64 KiB of the answer, so each question costs at least 3. A question every 30 seconds is at least 8,640 credits a day, about 259,000 a month: ask
+less often on the Free plan. See [RPC methods](/rpc/methods#credits).
 
 ## Next
 
-- [Follow a contract's events](/recipes/watch-contract): full history through the History API.
+- [Follow a smart contract](/guides/streams/contract-events): new events at once, without asking.
 - [RPC methods](/rpc/methods): every method, its limits and credits.
 - [Errors](/guides/errors#rpc-errors): RPC `error.data` codes.

@@ -1,0 +1,260 @@
+---
+title: Alert on a low balance
+sidebarTitle: Alert on a low balance
+description: Get a message when the account that pays your payouts or fees runs low, before a payment fails.
+---
+
+An anchor pays withdrawals from one account, and a wallet pays the network fees of its users from another. When such an account runs
+dry, everything stops. This guide warns you in time: Lumeus calls your server with the new balance after every ledger that
+changes it, and a small program raises the alarm when it falls below your limit. It uses
+[balance webhooks](/webhooks/balance-events), so you never have to ask for the balance.
+
+You need a webhook key (`whk_...`, from **Webhooks > Webhook keys** in the
+dashboard; a `lum_` API key does not work here) and a public HTTPS address of
+your server, such as a `cloudflared` tunnel to `localhost:3000`. [Your first webhook](/webhooks/quickstart) shows the
+tunnel step by step.
+
+```bash
+# Your Testnet webhook key, the account to watch and your public HTTPS receiver
+export LUMEUS_WEBHOOK_KEY='paste-your-whk_-key'
+export WEBHOOKS_URL='https://api-testnet.lumeus.dev'
+export ACCOUNT='paste-your-G...-account'
+export RECEIVER_URL='https://paste-your-tunnel-host'
+```
+
+## 1. Create the webhook
+
+The answer has the signing secret (`hmac_secret`) only once. The command saves it to `webhook-secret.txt`. To retry a failed create, run it
+again in the same shell, so that it uses the same `CREATE_KEY`:
+
+```bash
+export CREATE_KEY="${CREATE_KEY:-$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)}"
+if [ -e webhook-secret.txt ]; then
+  echo 'webhook-secret.txt already exists; not overwriting it' >&2
+else
+  STATUS="$(curl -sS -o create.json -w '%{http_code}' "$WEBHOOKS_URL/v1/webhooks" \
+    -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+    -H "Idempotency-Key: $CREATE_KEY" \
+    -H 'Content-Type: application/json' \
+    --data "$(jq -n --arg target "$RECEIVER_URL" --arg account "$ACCOUNT" \
+      '{name: "balance-alerts", target_url: $target, account: $account,
+        asset: "native", event_types: ["balance.changed"]}')")"
+  if [ "$STATUS" = 201 ] || [ "$STATUS" = 202 ]; then
+    (umask 077 && jq -r .hmac_secret create.json > webhook-secret.txt)
+    unset CREATE_KEY  # the next webhook needs a new one
+  fi
+  jq 'del(.hmac_secret)' create.json > subscription.json && rm create.json
+  echo "HTTP $STATUS" && jq '{id, effective_state, activation_checkpoint, error}' subscription.json
+fi
+```
+
+```json
+{
+  "id": "6f0c1b0a-7d52-4a7e-9a51-0b8f6a1f2c3d",
+  "effective_state": "active",
+  "activation_checkpoint": 6520900,
+  "error": null
+}
+```
+
+`asset: "native"` is XLM. Write `CODE:ISSUER` for another token, or leave it out for every token of the
+account. Changes that come only from network fees are left out; for an account that pays fees, take
+`balance.changed.fees` instead of `balance.changed`.
+
+## 2. Run the receiver
+
+Download the verifier for your language into the same folder. It checks that a call really comes from Lumeus:
+
+<CodeGroup>
+
+```bash JavaScript
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify-webhook.mjs
+```
+
+```bash Python
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/webhook_receiver.py
+```
+
+</CodeGroup>
+
+Set your limit, and start the program:
+
+```bash
+export WEBHOOK_SECRET="$(cat webhook-secret.txt)"
+export ALERT_BELOW_XLM=100
+```
+
+<CodeGroup>
+
+```javascript JavaScript
+// Node 18+. Save as alerts.mjs next to verify-webhook.mjs and run: node alerts.mjs
+import { createServer } from 'node:http';
+import { verifyWebhook } from './verify-webhook.mjs';
+
+const secrets = [process.env.WEBHOOK_SECRET, process.env.WEBHOOK_NEXT_SECRET].filter(Boolean);
+const port = Number(process.env.PORT ?? 3000);
+const threshold = process.env.ALERT_BELOW_XLM ?? '100';
+const belowRaw = BigInt(Math.round(Number(threshold) * 1e7));
+const seen = new Set(); // demo only: use a database UNIQUE key on (network, id)
+
+function record(network, event) {
+  if (event.type !== 'balance.changed') return;
+  const key = `${network}|${event.id}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  const now = BigInt(event.balance_raw);
+  const before = BigInt(event.previous_balance_raw);
+  console.log(`${event.closed_at} ${event.holder} ${event.asset} ${event.balance} (${now >= before ? '+' : '-'})`);
+  if (event.asset === 'native' && now < belowRaw && before >= belowRaw) {
+    console.log(`ALERT: ${event.holder} fell below ${threshold} XLM`);
+  }
+}
+
+createServer((req, res) => {
+  if (req.method !== 'POST') return res.writeHead(405).end();
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const rawBody = Buffer.concat(chunks);
+    let context;
+    try {
+      ({ context } = verifyWebhook({ rawBody, headers: req.headers, secrets }));
+    } catch (error) {
+      console.warn('rejected:', error.message); // a short code, safe to log
+      return res.writeHead(400).end();
+    }
+    if (context.lane !== 'test') record(context.network, JSON.parse(rawBody));
+    res.writeHead(204).end(); // answer after the event is recorded
+  });
+}).listen(port, () => console.log(`listening on :${port}`));
+```
+
+```python Python
+# Python 3.9+. Save as alerts.py next to webhook_receiver.py and run: python3 alerts.py
+import json
+import os
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from webhook_receiver import WebhookError, verify_webhook
+
+SECRETS = [s for s in (os.environ.get("WEBHOOK_SECRET"), os.environ.get("WEBHOOK_NEXT_SECRET")) if s]
+PORT = int(os.environ.get("PORT", "3000"))
+THRESHOLD = os.environ.get("ALERT_BELOW_XLM", "100")
+BELOW_RAW = int(Decimal(THRESHOLD) * 10**7)
+seen = set()  # demo only: use a database UNIQUE key on (network, id)
+
+
+def record(network, event):
+    if event.get("type") != "balance.changed" or (network, event["id"]) in seen:
+        return
+    seen.add((network, event["id"]))
+    now, before = int(event["balance_raw"]), int(event["previous_balance_raw"])
+    sign = "+" if now >= before else "-"
+    print(f"{event['closed_at']} {event['holder']} {event['asset']} {event.get('balance')} ({sign})", flush=True)
+    if event["asset"] == "native" and now < BELOW_RAW <= before:
+        print(f"ALERT: {event['holder']} fell below {THRESHOLD} XLM", flush=True)
+
+
+class Receiver(BaseHTTPRequestHandler):
+    def answer(self, status):
+        self.send_response(status)
+        self.end_headers()
+
+    def do_POST(self):
+        try:
+            raw_body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            return self.answer(400)  # malformed Content-Length
+        try:
+            context = verify_webhook(raw_body, self.headers, SECRETS)["context"]
+        except WebhookError as error:
+            print("rejected:", error, flush=True)  # a short code, safe to log
+            return self.answer(400)
+        if context["lane"] != "test":
+            record(context["network"], json.loads(raw_body))
+        self.answer(204)  # answer after the event is recorded
+
+    def log_message(self, *args):
+        pass
+
+
+server = HTTPServer(("", PORT), Receiver)
+print(f"listening on :{PORT}", flush=True)
+server.serve_forever()
+```
+
+</CodeGroup>
+
+Now pay from the account until it has less than 100 XLM. A few seconds after each payment the program prints a line, and the alarm once,
+when the balance passes the limit:
+
+```text
+2026-12-30T11:20:07Z GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG native 110.4999900 (-)
+2026-12-30T11:20:17Z GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG native 90.4999800 (-)
+ALERT: GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG fell below 100 XLM
+```
+
+## What arrives
+
+Each call has one event. `balance` is the new balance, and `previous_balance_raw` the one before:
+
+```json
+{
+  "id": "testnet:6520950:b:GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG:native",
+  "type": "balance.changed",
+  "network": "testnet",
+  "ledger": 6520950,
+  "closed_at": "2026-12-30T11:20:17Z",
+  "holder": "GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG",
+  "asset": "native",
+  "balance": "90.4999800",
+  "balance_raw": "904999800",
+  "previous_balance_raw": "1104999900"
+}
+```
+
+One ledger gives one event for each holder and token, also when the balance changed several times in it.
+
+## What can go wrong
+
+- **The same event comes twice.** Lumeus sends it again when your answer was lost. The program knows it by `(network, id)`. In your own
+  service, keep these keys in a database with a unique key.
+- **Your server is slow.** Answer within 10 seconds. Deliveries come one at a time, so store the event, answer, and send the e-mail
+  or the message afterwards.
+- **Your server was down.** Lumeus tries 8 times over about 4 minutes. After a longer break read the
+  [balance](/wallets/balances) once: the next event has the full balance again, so nothing adds up wrongly.
+- **An account with a lot of traffic.** The Free plan has 1,000 deliveries a day. Watch the account that you pay from, and no public one.
+
+## On Mainnet
+
+Set `WEBHOOKS_URL` to `https://api.lumeus.dev` and use a Mainnet webhook key. Webhooks on Mainnet need a
+[paid plan](/guides/limits), and each delivered event costs 5 credits.
+
+## Delete the webhook
+
+When you only tried this out, delete the webhook, so that nothing calls your server any more:
+
+```bash
+curl --fail-with-body -sS -D headers.txt "$WEBHOOKS_URL/v1/webhooks/$(jq -r .id subscription.json)" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" > /dev/null
+
+curl --fail-with-body -sS -X DELETE "$WEBHOOKS_URL/v1/webhooks/$(jq -r .id subscription.json)" \
+  -H "Authorization: Bearer $LUMEUS_WEBHOOK_KEY" \
+  -H "If-Match: $(tr -d '\r' < headers.txt | awk 'tolower($1) == "etag:" {print $2}')" \
+  -H "Idempotency-Key: $(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)" | jq '.subscription | {id, effective_state}'
+rm headers.txt webhook-secret.txt
+```
+
+```json
+{
+  "id": "6f0c1b0a-7d52-4a7e-9a51-0b8f6a1f2c3d",
+  "effective_state": "deleted"
+}
+```
+
+## Next
+
+- [Balance events](/webhooks/balance-events): every field, and how to start from the balances of now.
+- [Credit customer deposits](/guides/webhooks/credit-deposits): the other side, money that comes in.
+- [Home screen of a wallet](/guides/wallets/home-screen): show the balance beside the alarm.

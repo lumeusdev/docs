@@ -1,0 +1,235 @@
+---
+title: Track a withdrawal
+sidebarTitle: Track a withdrawal
+description: A customer sends you tokens and gets cash. Know when the right amount has arrived, and pay out once.
+---
+
+An anchor or a remittance company turns digital dollars into cash: the customer sends tokens to the company's account, and the company pays
+out at the other end. It may pay only when this customer's money is really there. This guide lets
+[Payment Tracking](/payments/overview) watch for it: you say what you expect, and Lumeus answers `paid`.
+
+You need a Testnet API key (`lum_test_...`) that may write. A read-only key cannot create payments.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+Name your account that receives the tokens. Lumeus never needs its secret key:
+
+```bash
+export ADDRESS='paste-your-G...-receiving-account'
+```
+
+## 1. Say what you expect
+
+Every withdrawal gets your own number, a memo of its own and a time limit. Save these values with your record **before** you send the
+request, so that you can send exactly the same again when the connection breaks:
+
+```bash
+export WITHDRAWAL="withdrawal-$(date +%s)"
+export MEMO="$(date +%s)"
+export AMOUNT='25'
+export EXPIRES_AT="$(jq -rn 'now + 1800 | floor | todate')" # in 30 minutes
+```
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS -X POST "$API_URL/v1/payments" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq -n '{order_id: env.WITHDRAWAL, address: env.ADDRESS, memo_type: "id", memo: env.MEMO,
+    token: "native", amount: env.AMOUNT, expires_at: env.EXPIRES_AT}')" > payment.json
+jq -r '"\(.id) is \(.status)", "Tell the customer: send \(.amount) \(.token) to \(.address) with the memo \(.memo)"' payment.json
+```
+
+```javascript JavaScript
+// Node 18+. Save as create.mjs and run: node create.mjs
+import { writeFileSync } from 'node:fs';
+
+const { API_URL, ADDRESS, WITHDRAWAL, MEMO, AMOUNT, EXPIRES_AT, LUMEUS_API_KEY } = process.env;
+
+const response = await fetch(new URL('/v1/payments', API_URL), {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${LUMEUS_API_KEY}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    order_id: WITHDRAWAL, address: ADDRESS, memo_type: 'id', memo: MEMO,
+    token: 'native', amount: AMOUNT, expires_at: EXPIRES_AT,
+  }),
+});
+const payment = await response.json();
+if (!response.ok) throw new Error(`${response.status} ${payment.code}: ${payment.error}`);
+
+writeFileSync('payment.json', JSON.stringify(payment));
+console.log(`${payment.id} is ${payment.status}`);
+console.log(`Tell the customer: send ${payment.amount} ${payment.token} to ${payment.address} with the memo ${payment.memo}`);
+```
+
+```python Python
+# pip install requests. Save as create.py and run: python3 create.py
+import json
+import os
+
+import requests
+
+response = requests.post(
+    f"{os.environ['API_URL']}/v1/payments",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    json={
+        "order_id": os.environ["WITHDRAWAL"], "address": os.environ["ADDRESS"],
+        "memo_type": "id", "memo": os.environ["MEMO"],
+        "token": "native", "amount": os.environ["AMOUNT"], "expires_at": os.environ["EXPIRES_AT"],
+    },
+    timeout=60,
+)
+payment = response.json()
+if not response.ok:
+    raise SystemExit(f"{response.status_code} {payment['code']}: {payment['error']}")
+
+with open("payment.json", "w") as file:
+    json.dump(payment, file)
+print(f"{payment['id']} is {payment['status']}")
+print(f"Tell the customer: send {payment['amount']} {payment['token']} to {payment['address']} with the memo {payment['memo']}")
+```
+
+</CodeGroup>
+
+```text
+pay_qdjv6mfm7vcwawhzrxamsmpftu is waiting
+Tell the customer: send 25.0000000 native to GBPOBSQMOBQBNE43WCGTX2YNDXIX2LJULDDVBGXENPWUJR65U4ADOQZ7 with the memo 1798629300
+```
+
+The sample asks for XLM (`native`), because every Testnet account has some. For dollars write the token with its issuer, such as
+`USDC:G...`. If your withdrawals follow SEP-24, these are the values of `withdraw_anchor_account`, `withdraw_memo` and `amount_in`.
+
+## 2. Wait for the money, then pay out
+
+Now be the customer: send the amount with the memo from any Testnet wallet. The program asks every 3 seconds and stops when it knows
+the end:
+
+<CodeGroup>
+
+```bash curl
+while :; do
+  curl --fail-with-body -sS "$API_URL/v1/payments/$(jq -r .id payment.json)" \
+    -H "Authorization: Bearer $LUMEUS_API_KEY" > now.json
+  STATUS=$(jq -r .status now.json)
+  echo "$STATUS: $(jq -r '"\(.amount_received) of \(.amount)"' now.json)"
+  case "$STATUS" in waiting | partly_paid) sleep 3 ;; *) break ;; esac
+done
+case "$STATUS" in
+  paid | overpaid) echo "pay out $(jq -r .order_id now.json), money from $(jq -r '.payments[0].from' now.json)" ;;
+  *) echo 'do not pay out, a person has to look' ;;
+esac
+```
+
+```javascript JavaScript
+// Node 18+. Save as wait.mjs and run: node wait.mjs
+import { readFileSync } from 'node:fs';
+
+const { API_URL, LUMEUS_API_KEY } = process.env;
+const { id } = JSON.parse(readFileSync('payment.json', 'utf8'));
+
+let payment;
+for (;;) {
+  const response = await fetch(new URL(`/v1/payments/${id}`, API_URL), {
+    headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` },
+  });
+  payment = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${payment.code}: ${payment.error}`);
+  console.log(`${payment.status}: ${payment.amount_received} of ${payment.amount}`);
+  if (!['waiting', 'partly_paid'].includes(payment.status)) break;
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+}
+
+if (['paid', 'overpaid'].includes(payment.status)) {
+  console.log(`pay out ${payment.order_id}, money from ${payment.payments[0].from}`);
+} else {
+  console.log('do not pay out, a person has to look');
+}
+```
+
+```python Python
+# pip install requests. Save as wait.py and run: python3 wait.py
+import json
+import os
+import time
+
+import requests
+
+with open("payment.json") as file:
+    payment_id = json.load(file)["id"]
+
+while True:
+    response = requests.get(
+        f"{os.environ['API_URL']}/v1/payments/{payment_id}",
+        headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+        timeout=60,
+    )
+    payment = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {payment['code']}: {payment['error']}")
+    print(f"{payment['status']}: {payment['amount_received']} of {payment['amount']}", flush=True)
+    if payment["status"] not in ("waiting", "partly_paid"):
+        break
+    time.sleep(3)
+
+if payment["status"] in ("paid", "overpaid"):
+    print(f"pay out {payment['order_id']}, money from {payment['payments'][0]['from']}")
+else:
+    print("do not pay out, a person has to look")
+```
+
+</CodeGroup>
+
+```text
+waiting: 0.0000000 of 25.0000000
+paid: 25.0000000 of 25.0000000
+pay out withdrawal-1798629300, money from GB2NTSOWLZXQ55GJ3OYCEYSTQN3DJ2DQ3QXKQ2PZDNLX6VRKC5LFJGAL
+```
+
+Mark the withdrawal as paid out in your own database before you send the cash, and never pay out one that has the mark. A
+[webhook](/payments/statuses#get-a-webhook-for-every-change) tells you about the change without asking.
+
+## 3. The customer changes their mind
+
+Cancel a payment that nobody will make, so that its place in your plan is free again. This makes another one and cancels it:
+
+```bash
+curl --fail-with-body -sS -X POST "$API_URL/v1/payments" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq -n '{order_id: (env.WITHDRAWAL + "-b"), address: env.ADDRESS, memo_type: "id", memo: (env.MEMO + "1"),
+    token: "native", amount: "5", expires_at: env.EXPIRES_AT}')" > second.json
+
+curl --fail-with-body -sS -X POST "$API_URL/v1/payments/$(jq -r .id second.json)/cancel" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" | jq '{order_id, status}'
+```
+
+```json
+{
+  "order_id": "withdrawal-1798629300-b",
+  "status": "cancelled"
+}
+```
+
+## What can go wrong
+
+- **`409 conflict`.** You used the number or the memo before with other values. The answer names the payment that exists. Give each withdrawal a new
+  number and a new memo.
+- **No answer to the create request.** Send the same request again, with the same values. `order_id` makes sure that there is only one.
+- **The customer forgets the memo, or sends too little.** See [Clear up unclear money](/guides/payments/unclear-money).
+- **`expired`.** The time is over. Money that comes later makes it `paid_late`. Pay out only if your rate still holds.
+- **The customer pays before you create the payment.** Such money does not count by itself. Show the address only after step 1.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. A new payment costs 10 credits, a cancel 10, and each time you ask 5.
+A question every 3 seconds adds up, so ask less often or take the webhook. See
+[the prices](/guides/billing#prices-of-streams-and-payment-tracking).
+
+## Next
+
+- [Clear up unclear money](/guides/payments/unclear-money): too little, too much, no memo.
+- [Payment statuses](/payments/statuses): what to do for each.
+- [Send a payment and wait for the result](/guides/rpc/send-payment): the other direction, a deposit that you pay out in tokens.

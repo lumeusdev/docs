@@ -1,0 +1,216 @@
+---
+title: Pay the holders of a day
+sidebarTitle: Pay the holders of a day
+description: List who held a token at one moment, and work out what each holder gets.
+---
+
+A stablecoin that shares its interest, a fund that pays a dividend and a project that rewards its early users all need the
+same thing: who held the token at one fixed moment, and how much each one gets. This guide makes that list as a CSV file,
+ready to pay from.
+
+You need a Testnet API key (`lum_test_...`). It must be a secret one: browser keys cannot read holders.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+Choose the token, the moment (the record time) and the amount to share out. The sample is a small Testnet dollar with six
+holders:
+
+```bash
+export TOKEN='DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ'
+export RECORD_TIME='2026-12-30T10:50:00Z'
+export MINUTE_BEFORE='2026-12-30T10:49:00Z'
+export PAYOUT=1000
+```
+
+## 1. Turn the time into a ledger
+
+A ledger is one block of the network. Ask the [History API](/history/accounts) for the minute before your moment on any
+quiet account, such as the issuer: `scanned_through_ledger` is the last ledger before that moment.
+
+```bash
+export RECORD_LEDGER=$(curl --fail-with-body -sS -G "$API_URL/v1/history/accounts/${TOKEN#*:}" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "since=$MINUTE_BEFORE" \
+  --data-urlencode "until=$RECORD_TIME" \
+  --data-urlencode 'order=asc' | jq '.scanned_through_ledger')
+echo "$RECORD_LEDGER"
+```
+
+```text
+6520827
+```
+
+## 2. List the holders
+
+The program reads every holder at that ledger into `holders.csv`. It leaves out contracts such as pools. All pages show the
+same ledger, however long you take:
+
+<CodeGroup>
+
+```bash curl
+HREF="/v1/tokens/$TOKEN/holders?limit=200${RECORD_LEDGER:+&as_of_ledger=$RECORD_LEDGER}"
+: > holders.csv
+while [ -n "$HREF" ]; do
+  curl --fail-with-body -sS "$API_URL$HREF" -H "Authorization: Bearer $LUMEUS_API_KEY" > page.json
+  jq -r '._embedded.records[] | select(.kind != "contract") | "\(.holder),\(.balance_raw)"' page.json >> holders.csv
+  HREF=$(jq -r '._links.next.href // empty' page.json)
+done
+cat holders.csv
+```
+
+```javascript JavaScript
+// Node 18+. Save as holders.mjs and run: node holders.mjs
+import { writeFileSync } from 'node:fs';
+
+const { API_URL, TOKEN, RECORD_LEDGER, LUMEUS_API_KEY } = process.env;
+
+const lines = [];
+let href = `/v1/tokens/${TOKEN}/holders?limit=200${RECORD_LEDGER ? `&as_of_ledger=${RECORD_LEDGER}` : ''}`;
+while (href) {
+  const response = await fetch(new URL(href, API_URL), { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+  const page = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
+  for (const h of page._embedded.records) if (h.kind !== 'contract') lines.push(`${h.holder},${h.balance_raw}`);
+  href = page._links.next?.href;
+}
+writeFileSync('holders.csv', `${lines.join('\n')}\n`);
+console.log(lines.join('\n'));
+```
+
+```python Python
+# pip install requests. Save as holders.py and run: python3 holders.py
+import os
+
+import requests
+
+base, ledger = os.environ["API_URL"], os.environ.get("RECORD_LEDGER")
+headers = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
+
+lines = []
+href = f"/v1/tokens/{os.environ['TOKEN']}/holders?limit=200" + (f"&as_of_ledger={ledger}" if ledger else "")
+while href:
+    response = requests.get(base + href, headers=headers, timeout=60)
+    page = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {page['code']}: {page['error']}")
+    lines += [f"{h['holder']},{h['balance_raw']}" for h in page["_embedded"]["records"] if h["kind"] != "contract"]
+    href = page["_links"].get("next", {}).get("href")
+
+with open("holders.csv", "w") as file:
+    file.write("\n".join(lines) + "\n")
+print("\n".join(lines))
+```
+
+</CodeGroup>
+
+```text
+GCNT2JONPSEBZTV2J4KAI22AK23SCM523WWMQKND3RUNRLYK2IP6KPNX,497500000000
+GD54HXRUQUEW43UKKRTTX7YREYZERCQVT7OMCLIUQQXZ5Q3T76LCZ7DL,250000000000
+GAADTMPQYSLJVFMBYSYKXRK7YMRA2IQFTGDGD642DMNOFKKPVZRBAI3P,125250000000
+GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG,80000000000
+GA7J4FRRDYVOOQYM4W33C6BL5LKFSTVMSGPV7BF7NUXEASCIDMOWHGXB,40000000000
+GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5,7250000000
+```
+
+The numbers are in the smallest unit of the token. Keep the file together with the ledger: anyone can make the same list
+from the same ledger.
+
+## 3. Work out the shares
+
+This needs whole numbers of any size, so it is a small program and no `jq` line. It reads `holders.csv`, however you made it,
+and writes `payout.csv`:
+
+<CodeGroup>
+
+```javascript JavaScript
+// Node 18+. Save as shares.mjs and run: node shares.mjs
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const holders = readFileSync('holders.csv', 'utf8').trim().split('\n').map((line) => line.split(','));
+const total = holders.reduce((sum, [, balance]) => sum + BigInt(balance), 0n);
+
+// The payout has 7 decimals, so count it in units of 0.0000001.
+const [whole, part = ''] = process.env.PAYOUT.split('.');
+const units = BigInt(whole + part.padEnd(7, '0'));
+const decimal = (n) => `${n / 10000000n}.${String(n % 10000000n).padStart(7, '0')}`;
+
+let paid = 0n;
+const rows = holders.map(([address, balance]) => {
+  const share = (units * BigInt(balance)) / total; // rounds down
+  paid += share;
+  return `${address},${decimal(share)}`;
+});
+writeFileSync('payout.csv', `${rows.join('\n')}\n`);
+console.log(rows.join('\n'));
+console.log(`${rows.length} holders get ${decimal(paid)}, ${decimal(units - paid)} is left`);
+```
+
+```python Python
+# Save as shares.py and run: python3 shares.py
+import os
+from decimal import Decimal
+
+with open("holders.csv") as file:
+    holders = [line.strip().split(",") for line in file if line.strip()]
+total = sum(int(balance) for _, balance in holders)
+
+# The payout has 7 decimals, so count it in units of 0.0000001.
+units = int(Decimal(os.environ["PAYOUT"]).scaleb(7))
+
+
+def decimal(n):
+    return f"{n // 10**7}.{n % 10**7:07d}"
+
+
+paid, rows = 0, []
+for address, balance in holders:
+    share = units * int(balance) // total  # rounds down
+    paid += share
+    rows.append(f"{address},{decimal(share)}")
+
+with open("payout.csv", "w") as file:
+    file.write("\n".join(rows) + "\n")
+print("\n".join(rows))
+print(f"{len(rows)} holders get {decimal(paid)}, {decimal(units - paid)} is left")
+```
+
+</CodeGroup>
+
+```text
+GCNT2JONPSEBZTV2J4KAI22AK23SCM523WWMQKND3RUNRLYK2IP6KPNX,497.5000000
+GD54HXRUQUEW43UKKRTTX7YREYZERCQVT7OMCLIUQQXZ5Q3T76LCZ7DL,250.0000000
+GAADTMPQYSLJVFMBYSYKXRK7YMRA2IQFTGDGD642DMNOFKKPVZRBAI3P,125.2500000
+GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG,80.0000000
+GA7J4FRRDYVOOQYM4W33C6BL5LKFSTVMSGPV7BF7NUXEASCIDMOWHGXB,40.0000000
+GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5,7.2500000
+6 holders get 1000.0000000, 0.0000000 is left
+```
+
+Every share is rounded down, so you never pay out more than you have. With less even numbers a tiny rest is left.
+
+Then pay each line. [Send a payment and wait for the result](/guides/rpc/send-payment) shows how to do it without paying twice, and
+[check a receiver](/guides/wallets/check-receiver) finds the holders who cannot receive the token that you pay in.
+
+## What can go wrong
+
+- **`409 history_unavailable`.** The ledger is too new or too old for this read. Wait about five minutes after the record time.
+  For a very old ledger, or a token with more than 100,000 holders, use a [snapshot job](/tokens/snapshots).
+- **`null` as the ledger.** The account that you asked about had more than one page in that minute, or no ledger closed in
+  it. Take a quieter account or an earlier start.
+- **Contracts in the list.** The program leaves out pools and vaults. The people behind them have no line, so decide first
+  what your rules say about them.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev`, use a `lum_live_...` key, and run the program at the record time without
+`RECORD_LEDGER`: it then reads the holders of now. A transfer between two pages can move a holder, so read the list again until it
+passes [the check of a whole list](/tokens/holders#read-a-whole-list). Holders cost 25 credits for every started 100 records.
+For a fund or a bond, take the [holder list of the RWA API](/guides/rwa/record-date): there a past ledger works on Mainnet too.
+
+## Next
+
+- [Top holders of a token](/guides/tokens/top-holders): who has most of it.
+- [Historical snapshots](/tokens/snapshots): any past ledger, with a job.
+- [Usage and limits](/guides/limits#credits): what a long list costs.

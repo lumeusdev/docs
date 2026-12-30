@@ -90,7 +90,7 @@ It says nothing about the quality of the asset or its issuer.
 | `status` | Meaning |
 | --- | --- |
 | `verified` | A document of the issuer or platform names this exact ID, and a person confirmed it |
-| `probable` | The asset is on the chain and everything fits, but the issuer does not name the ID, or no person has confirmed it yet |
+| `probable` | The asset is on the chain and everything fits, but no document of the issuer or platform names the ID, or no person has confirmed it yet |
 | `candidate` | Found, not yet confirmed |
 
 `evidence` lists the proof with its source and date. An issuer has a `status`
@@ -172,7 +172,7 @@ asset added, write to [hello@lumeus.dev](mailto:hello@lumeus.dev) with:
 - the first date that you need
 
 You need not be the issuer. We check the proof: with a document that names the ID
-the asset can become `verified`, and without one at most `probable`
+the asset can become `verified` once a person has confirmed it, and without one at most `probable`
 ([what the words mean](#is-this-the-right-asset)). An asset is not added when no
 public document says what it stands for.
 

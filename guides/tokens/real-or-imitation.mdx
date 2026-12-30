@@ -1,0 +1,174 @@
+---
+title: Real token or imitation?
+sidebarTitle: Real token or imitation
+description: Tell the token of a known issuer from another one that uses the same code.
+---
+
+Anyone can issue a token called `USDC` on Stellar in a minute. A wallet that shows only the code, or an anchor that
+accepts it, can lose money that way. What makes a token the real one is its issuer. This guide checks a token before you show,
+accept or trade it, with the [Token API](/tokens/registry).
+
+You need a Testnet API key (`lum_test_...`).
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+## 1. See how many there are
+
+Search for the code. The list begins with the token that has the most holders:
+
+```bash
+curl --fail-with-body -sS -G "$API_URL/v1/tokens" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'q=usdc' \
+  --data-urlencode 'limit=5' |
+  jq -r '._embedded.records[] | "\(.holder_count) holders \(.asset) \(.flags | join(","))"'
+```
+
+Issuers are shortened here:
+
+```text
+502882 holders USDC:GCZC...66YU 
+147682 holders USDC:GBBD...FLA5 auth_revocable
+10055 holders CAUG...ETGJ impersonation_risk
+```
+
+The Testnet USDC of Circle, the company behind it, is the second one. So the number of holders proves nothing: whoever wants
+many holders gives tokens away.
+
+## 2. Check one token
+
+Keep a list of your own with the tokens that you accept, each with the full ID that its issuer publishes. For USDC take it from
+[Circle's list of addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses). The program
+compares with this list first, and asks the registry only about the rest:
+
+```bash
+export USDC='USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' # your list, from Circle's page
+
+export TOKENS="$USDC
+USDC:GB6UP47PUW4GWAM66FKZPUJHZ3FBVEVXZX34KAJ5II7GOMVS5YTBGVP4
+CAUGJT4GREIY3WHOUUU5RIUDGSPVREF5CDCYJOWMHOVT2GWQT5JEETGJ
+CETES:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4
+DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ"
+```
+
+<CodeGroup>
+
+```bash curl
+for TOKEN in $TOKENS; do
+  curl --fail-with-body -sS "$API_URL/v1/tokens/$TOKEN" \
+    -H "Authorization: Bearer $LUMEUS_API_KEY" |
+    jq -r --arg mine "$USDC" '
+      ((.symbol // .code // "") | ascii_upcase) as $code
+      | ($mine | split(":")[0]) as $known
+      | (.flags | map(select(. == "impersonation_risk" or . == "likely_spam"))) as $risks
+      | if .asset == $mine then "accept: on your list"
+        elif $code == $known then "refuse: calls itself \($code), but is not the one on your list"
+        elif ($risks | length) > 0 then "refuse: \($risks | join(","))"
+        elif .issuer_info.listed == true then "ask a person: \(.home_domain) says that it is \(.issuer_info.name)"
+        else "ask a person: nobody confirms it" end
+      | "\(.)"' | sed "s/^/${TOKEN:0:10}... /"
+done
+```
+
+```javascript JavaScript
+// Node 18+. Save as check.mjs and run: node check.mjs
+const { API_URL, USDC, TOKENS, LUMEUS_API_KEY } = process.env;
+const accepted = [USDC]; // full IDs, never codes
+const known = new Set(accepted.map((id) => id.split(':')[0].toUpperCase()));
+
+function decide(token) {
+  if (accepted.includes(token.asset)) return 'accept: on your list';
+  const code = (token.symbol ?? token.code ?? '').toUpperCase();
+  if (known.has(code)) return `refuse: calls itself ${code}, but is not the one on your list`;
+  const risks = token.flags.filter((flag) => ['impersonation_risk', 'likely_spam'].includes(flag));
+  if (risks.length) return `refuse: ${risks}`;
+  if (token.issuer_info?.listed) return `ask a person: ${token.home_domain} says that it is ${token.issuer_info.name}`;
+  return 'ask a person: nobody confirms it';
+}
+
+for (const id of TOKENS.split('\n')) {
+  const response = await fetch(new URL(`/v1/tokens/${id}`, API_URL), {
+    headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` },
+  });
+  const token = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${token.code}: ${token.error}`);
+  console.log(`${id.slice(0, 10)}... ${decide(token)}`);
+}
+```
+
+```python Python
+# pip install requests. Save as check.py and run: python3 check.py
+import os
+
+import requests
+
+accepted = [os.environ["USDC"]]  # full IDs, never codes
+known = {token.split(":")[0].upper() for token in accepted}
+
+
+def decide(token):
+    if token["asset"] in accepted:
+        return "accept: on your list"
+    code = (token["symbol"] or token["code"] or "").upper()
+    if code in known:
+        return f"refuse: calls itself {code}, but is not the one on your list"
+    risks = [flag for flag in token["flags"] if flag in ("impersonation_risk", "likely_spam")]
+    if risks:
+        return f"refuse: {','.join(risks)}"
+    if (token["issuer_info"] or {}).get("listed"):
+        return f"ask a person: {token['home_domain']} says that it is {token['issuer_info']['name']}"
+    return "ask a person: nobody confirms it"
+
+
+for token_id in os.environ["TOKENS"].split("\n"):
+    response = requests.get(
+        f"{os.environ['API_URL']}/v1/tokens/{token_id}",
+        headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+        timeout=60,
+    )
+    token = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {token['code']}: {token['error']}")
+    print(f"{token_id[:10]}... {decide(token)}")
+```
+
+</CodeGroup>
+
+```text
+USDC:GBBD4... accept: on your list
+USDC:GB6UP... refuse: calls itself USDC, but is not the one on your list
+CAUGJT4GRE... refuse: calls itself USDC, but is not the one on your list
+CETES:GC3C... ask a person: sand.etherfuse.com says that it is Etherfuse CETES
+DUSD:GC7YN... ask a person: nobody confirms it
+```
+
+## What each sign is worth
+
+| Sign | What it says |
+| --- | --- |
+| The full ID is the one that the issuer publishes | This is the token. Nothing else is as good |
+| `issuer_info.listed` is `true` | The website in `home_domain` lists this code and issuer. Look whether you know the website |
+| `issuer_info.listed` is `false` | The website was read and does not list this token |
+| `home_domain` alone | Nothing. An issuer can write any domain there |
+| `impersonation_risk` | Its code, name or symbol imitates a well-known token. Do not show it as the real one |
+| No flag | Nothing. A token without a flag is not confirmed |
+| `verified` | How its balances are read, not that it is safe |
+
+## What can go wrong
+
+- **`404 not_found`.** Nobody has this token on this network. Look for a typing mistake in the ID.
+- **Names that look alike.** `USDС` can have a letter from another alphabet. The full ID cannot be faked, so compare that.
+- **Lists that grow old.** An issuer can move to a new account. Read its page again when it announces one.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev`, use a `lum_live_...` key and put the Mainnet IDs into your list: a token has another
+issuer there. One token costs 5 credits, and a search 5 for every started 100 records. A browser key can call both routes.
+
+## Next
+
+- [Home screen of a wallet](/guides/wallets/home-screen): show the warning next to the balance.
+- [Issuer information](/tokens/registry#issuer-information): name, logo and conditions that an issuer publishes.
+- [Holders of a real-world asset](/guides/rwa/record-date): funds and bonds have a registry of their own.

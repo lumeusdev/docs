@@ -1,0 +1,137 @@
+---
+title: See payments arrive live
+sidebarTitle: See payments arrive live
+description: Watch an account and handle each incoming payment a few seconds after it happens.
+---
+
+A remittance app wants to say "your money is here" while the customer still looks at the screen. This guide opens one
+connection to [Streams](/streams/overview), and Lumeus sends every payment to your account through it, as soon as its ledger closes.
+You need no public address and no polling.
+
+You need a Testnet API key (`lum_test_...`). It must be a secret one, so open the stream on your server and not in a web page.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+Name the account that receives the money. For a try, make one in the [Stellar Lab](https://lab.stellar.org/account/create):
+
+```bash
+export ACCOUNT='paste-your-G...-account'
+```
+
+## Open the stream
+
+The filter takes only transfers, and only those that come in. The programs print a line for each payment, and one for every ledger, so
+that you see that the connection lives:
+
+<CodeGroup>
+
+```bash curl
+curl -N --fail-with-body -sS -G "$API_URL/v1/stream" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "address=$ACCOUNT" \
+  --data-urlencode 'event_type=transfer' \
+  --data-urlencode 'direction=in' |
+  jq --unbuffered -Rr 'select(startswith("data: ")) | .[6:] | fromjson
+    | if .event then "received \(.event.amount) \(.event.asset // .event.contract_address) from \(.event.from), reference \(.event.to_muxed_id // .event.memo // "none")"
+      elif .ledger then "ledger \(.ledger) is complete" else empty end'
+```
+
+```javascript JavaScript
+// npm install ws. Save as live.mjs and run: node live.mjs
+import WebSocket from 'ws';
+
+const { API_URL, ACCOUNT, LUMEUS_API_KEY } = process.env;
+const url = new URL('/v1/stream', API_URL.replace('https:', 'wss:'));
+url.search = new URLSearchParams({ address: ACCOUNT, event_type: 'transfer', direction: 'in' });
+
+const stream = new WebSocket(url, { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+
+stream.on('message', (data) => {
+  const frame = JSON.parse(data);
+  if (frame.type === 'event') {
+    const p = frame.event;
+    const reference = p.to_muxed_id ?? p.memo ?? 'none';
+    console.log(`received ${p.amount} ${p.asset ?? p.contract_address} from ${p.from}, reference ${reference}`);
+  } else if (frame.type === 'ledger') {
+    console.log(`ledger ${frame.ledger} is complete`);
+  } else if (frame.type === 'error') {
+    console.error(frame.code, frame.message); // the last frame
+  }
+});
+stream.on('error', (error) => console.error(error.message));
+stream.on('close', (code) => console.log('closed', code));
+```
+
+```python Python
+# pip install websocket-client. Save as live.py and run: python3 live.py
+import json
+import os
+from urllib.parse import urlencode
+
+import websocket
+
+query = urlencode({"address": os.environ["ACCOUNT"], "event_type": "transfer", "direction": "in"})
+stream = websocket.create_connection(
+    f"{os.environ['API_URL'].replace('https:', 'wss:')}/v1/stream?{query}",
+    header=[f"Authorization: Bearer {os.environ['LUMEUS_API_KEY']}"],
+    timeout=60,
+)
+
+while message := stream.recv():  # empty when the stream is closed
+    frame = json.loads(message)
+    if frame["type"] == "event":
+        p = frame["event"]
+        reference = p.get("to_muxed_id") or p.get("memo") or "none"
+        print(f"received {p['amount']} {p.get('asset') or p['contract_address']} from {p['from']}, reference {reference}", flush=True)
+    elif frame["type"] == "ledger":
+        print(f"ledger {frame['ledger']} is complete", flush=True)
+    elif frame["type"] == "error":
+        print(frame["code"], frame["message"], flush=True)  # the last frame
+```
+
+</CodeGroup>
+
+Now send a payment to the account, with the memo `4711`. It shows up when the ledger with your payment has closed:
+
+```text
+ledger 6521040 is complete
+ledger 6521041 is complete
+received 12.5000000 native from GB2NTSOWLZXQ55GJ3OYCEYSTQN3DJ2DQ3QXKQ2PZDNLX6VRKC5LFJGAL, reference 4711
+ledger 6521042 is complete
+```
+
+Stop with Ctrl+C.
+
+## Watch more, or less
+
+| You want | Change the filter |
+| --- | --- |
+| Only one token | Add `asset=USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` |
+| Only 100 USDC or more | Add `min_amount_raw=1000000000` to the token. It counts in units of 0.0000001 |
+| Several accounts | Repeat `address`, or [send a list](/streams/overview#send-a-long-list-of-addresses) |
+| Also what goes out | Leave out `direction` |
+
+## What can go wrong
+
+- **The connection ends.** Every connection ends some day, and this small program then stops. For a real service use the program of
+  [Go on after a break](/guides/streams/no-gaps).
+- **The wrong token.** Anyone can send you a token called `USDC`. Compare `asset`, with its issuer, with your list before you say "paid".
+- **`memo` and customers.** To credit a customer, take `to_muxed_id` and not `memo`. See
+  [Credit customer deposits](/guides/webhooks/credit-deposits#what-your-program-must-check).
+- **`stream_replaced`.** Your plan's streams were all open, and a newer one took this place. On Free that is one for each network.
+- **Money from an issuer.** When the issuer of a token pays from its own account, the event is a `mint` and no `transfer`. Repeat
+  `event_type` with `mint` to see both.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. An open stream costs 1 credit every 5 minutes for a quiet account, about
+8,640 credits in 30 days, and more when many events arrive. See
+[the prices of streams](/guides/billing#prices-of-streams-and-payment-tracking).
+
+## Next
+
+- [Go on after a break](/guides/streams/no-gaps): the version that loses nothing.
+- [Track a withdrawal](/guides/payments/track-withdrawal): let Lumeus match a payment with what you expect.
+- [Streams overview](/streams/overview): every filter and the limits of each plan.

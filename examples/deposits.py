@@ -1,7 +1,7 @@
 """Credits the deposits of many customers who all pay to one Stellar account. Each customer has
 a number of their own, sent as a muxed address or as an ID memo.
 
-Python 3.9+, no dependencies. Save it next to webhook_receiver.py. https://docs.lumeus.dev/recipes/credit-deposits
+Python 3.9+, no dependencies. Save it next to webhook_receiver.py. https://docs.lumeus.dev/guides/webhooks/credit-deposits
 """
 import json
 import os

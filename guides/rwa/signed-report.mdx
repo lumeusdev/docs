@@ -1,0 +1,229 @@
+---
+title: A signed list for the auditor
+sidebarTitle: Signed list for the auditor
+description: Order a holder report with a signature, and check on your own machine that nobody changed it.
+---
+
+An auditor does not trust a spreadsheet that the fund manager sent by e-mail, and should not have to. This guide orders a
+[signed report](/rwa/exports) of all holders at one ledger. Whoever gets it can check without you, without us and without a network that every row is
+as we wrote it.
+
+You need a Testnet API key (`lum_test_...`) that may write.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+```bash
+export FUND='USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4'
+export REPORT_TIME="$(jq -rn 'now - 3600 | floor | todate')" # one hour ago
+```
+
+## 1. Order the report and download it
+
+A report takes three steps: ask for the price, start the job with this price, and wait for the files. The program saves the data as
+`report.json` and the table for a spreadsheet as `report.csv`:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS "$API_URL/v1/rwa/quotes" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" -H 'Content-Type: application/json' \
+  --data "$(jq -n '{kind: "audit_report", asset: env.FUND, as_of_time: env.REPORT_TIME}')" > quote.json
+echo "$(jq .estimated_rows quote.json) rows, at most $(jq .maximum_credits quote.json) credits on Mainnet"
+
+curl --fail-with-body -sS "$API_URL/v1/rwa/reports" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: report-$(jq -r .quote_id quote.json)" \
+  --data "$(jq '{quote_id, digest}' quote.json)" > job.json
+
+while jq -e '.state == "queued" or .state == "running"' job.json > /dev/null; do
+  sleep 3
+  curl --fail-with-body -sS "$API_URL/v1/rwa/jobs/$(jq -r .id job.json)" -H "Authorization: Bearer $LUMEUS_API_KEY" > next.json
+  mv next.json job.json
+done
+echo "the job is $(jq -r .state job.json)"
+
+for N in 1 2; do
+  NAME=$(jq -r --argjson n "$N" '.files[] | select(.number == $n) | "report." + (.name | split(".") | last)' job.json)
+  curl --fail-with-body -sS "$API_URL/v1/rwa/jobs/$(jq -r .id job.json)/files/$N" -H "Authorization: Bearer $LUMEUS_API_KEY" > "$NAME"
+  echo "saved $NAME"
+done
+```
+
+```javascript JavaScript
+// Node 18+. Save as order.mjs and run: node order.mjs
+import { writeFileSync } from 'node:fs';
+
+const { API_URL, FUND, REPORT_TIME, LUMEUS_API_KEY } = process.env;
+
+async function call(path, body, key) {
+  const response = await fetch(new URL(path, API_URL), {
+    method: body ? 'POST' : 'GET',
+    headers: {
+      Authorization: `Bearer ${LUMEUS_API_KEY}`,
+      ...(body && { 'Content-Type': 'application/json' }),
+      ...(key && { 'Idempotency-Key': key }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+  return response;
+}
+
+const quote = await (await call('/v1/rwa/quotes', { kind: 'audit_report', asset: FUND, as_of_time: REPORT_TIME })).json();
+console.log(`${quote.estimated_rows} rows, at most ${quote.maximum_credits} credits on Mainnet`);
+
+// The key makes a repeated request safe: one job, charged once.
+const { quote_id, digest } = quote;
+let job = await (await call('/v1/rwa/reports', { quote_id, digest }, `report-${quote_id}`)).json();
+while (['queued', 'running'].includes(job.state)) {
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  job = await (await call(`/v1/rwa/jobs/${job.id}`)).json();
+}
+console.log(`the job is ${job.state}`);
+writeFileSync('job.json', JSON.stringify(job));
+
+for (const file of job.files.filter((f) => f.number <= 2)) {
+  const name = `report.${file.name.split('.').at(-1)}`;
+  writeFileSync(name, Buffer.from(await (await call(`/v1/rwa/jobs/${job.id}/files/${file.number}`)).arrayBuffer()));
+  console.log(`saved ${name}`);
+}
+```
+
+```python Python
+# pip install requests. Save as order.py and run: python3 order.py
+import json
+import os
+import time
+
+import requests
+
+base = os.environ["API_URL"]
+api = requests.Session()
+api.headers["Authorization"] = f"Bearer {os.environ['LUMEUS_API_KEY']}"
+
+
+def call(method, path, **more):
+    response = api.request(method, base + path, timeout=120, **more)
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {response.text}")
+    return response
+
+
+quote = call("POST", "/v1/rwa/quotes", json={
+    "kind": "audit_report", "asset": os.environ["FUND"], "as_of_time": os.environ["REPORT_TIME"],
+}).json()
+print(f"{quote['estimated_rows']} rows, at most {quote['maximum_credits']} credits on Mainnet")
+
+# The key makes a repeated request safe: one job, charged once.
+job = call("POST", "/v1/rwa/reports", headers={"Idempotency-Key": f"report-{quote['quote_id']}"},
+           json={"quote_id": quote["quote_id"], "digest": quote["digest"]}).json()
+while job["state"] in ("queued", "running"):
+    time.sleep(3)
+    job = call("GET", f"/v1/rwa/jobs/{job['id']}").json()
+print(f"the job is {job['state']}")
+with open("job.json", "w") as file:
+    json.dump(job, file)
+
+for item in job["files"]:
+    if item["number"] <= 2:
+        name = "report." + item["name"].split(".")[-1]
+        with open(name, "wb") as file:
+            file.write(call("GET", f"/v1/rwa/jobs/{job['id']}/files/{item['number']}").content)
+        print(f"saved {name}")
+```
+
+</CodeGroup>
+
+```text
+220 rows, at most 515 credits on Mainnet
+the job is ready
+saved report.json
+saved report.csv
+```
+
+Send both files to the auditor. A third file, a PDF for reading, is in the job too.
+
+## 2. Check the signature
+
+This is the auditor's part. They get our public keys from us and not from you, download a small program that they can read, and run it:
+
+```bash
+curl --fail-with-body -sS https://api-testnet.lumeus.dev/v1/rwa/methods -o keys.json
+```
+
+<CodeGroup>
+
+```bash JavaScript
+# Node 18+
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify-report.mjs
+node verify-report.mjs keys.json report.json report.csv
+```
+
+```bash Python
+# pip install cryptography
+curl -fsSO https://raw.githubusercontent.com/lumeusdev/docs/main/examples/verify_report.py
+python3 verify_report.py keys.json report.json report.csv
+```
+
+</CodeGroup>
+
+```text
+valid report: USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4, ledger 6520445, 220 rows, data version 2
+```
+
+## 3. See that a change shows
+
+Change the first balance in a copy, as somebody might do who wants a bigger share, and check again:
+
+<CodeGroup>
+
+```bash JavaScript
+sed '2s/"balance":"[0-9.]*"/"balance":"999999.0000000"/' report.json > changed.json
+node verify-report.mjs keys.json changed.json 2>&1 || true
+```
+
+```bash Python
+sed '2s/"balance":"[0-9.]*"/"balance":"999999.0000000"/' report.json > changed.json
+python3 verify_report.py keys.json changed.json 2>&1 || true
+```
+
+</CodeGroup>
+
+```text
+not valid: rows_do_not_match
+```
+
+## 4. Delete our copy
+
+We keep the files for 30 days, and they take space in your plan. When you have saved them, delete ours:
+
+```bash
+curl --fail-with-body -sS -X DELETE "$API_URL/v1/rwa/jobs/$(jq -r .id job.json)/files" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" | jq '{state}'
+```
+
+```json
+{
+  "state": "expired"
+}
+```
+
+## What can go wrong
+
+- **The file was opened and saved in an editor.** Then it may not be valid any more. Keep the file as you downloaded it.
+- **`unknown_key`.** The report was signed with a newer key. Download `keys.json` again.
+- **`409 quote_expired`.** A price holds for 15 minutes. Ask for a new one.
+- **We find a mistake in our data later.** For 30 days you then get a new signed report without asking and without paying. `corrected_by` in the job names it.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev`, use a `lum_live_...` key and take the keys from that address too. Reports on Mainnet need a
+[paid plan](/guides/limits). One costs 500 credits, and 5 more for every started 100 rows. Asking for the price, waiting and downloading cost nothing.
+
+## Next
+
+- [Fund holders on a record date](/guides/rwa/record-date): the same list for your own program.
+- [Verify a report](/rwa/verify-report): how the signature works, also in Go.
+- [Exports and reports](/rwa/exports): changes, redemptions and supply as files.

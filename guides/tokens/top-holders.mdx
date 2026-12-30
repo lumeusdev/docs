@@ -1,0 +1,138 @@
+---
+title: Top holders of a token
+sidebarTitle: Top holders
+description: Rank the largest holders of a token, and see how much of the supply a few of them have.
+---
+
+Before you list, accept or lend against a token, you want to know who could sell it all at once. This guide lists the
+largest holders with their share, and says how much the first few hold together. The [Token API](/tokens/overview)
+gives you holders and supply in one answer.
+
+You need a Testnet API key (`lum_test_...`). It must be a secret one: browser keys cannot read holders.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+The sample is a small Testnet dollar with six holders. Name a token always by its code and its issuer:
+
+```bash
+export TOKEN='DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ'
+```
+
+## Rank the holders
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS -G "$API_URL/v1/tokens/$TOKEN/holders" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'limit=10' |
+  jq -r 'def percent: (. * 10000 | round) | "\(. / 100 | floor).\(. % 100 | tostring | if length < 2 then "0" + . else . end)%";
+    (.supply | tonumber) as $supply | ._embedded.records as $top
+    | "\(.holder_count) holders, supply \(.supply)",
+      ($top | to_entries[] | "\(.key + 1) \(.value.holder) \(.value.kind) \(.value.balance) \(.value.balance | tonumber / $supply | percent)"),
+      "the first 3 hold \([$top[:3][].balance | tonumber] | add / $supply | percent)"'
+```
+
+```javascript JavaScript
+// Node 18+. Save as holders.mjs and run: node holders.mjs
+const { API_URL, TOKEN, LUMEUS_API_KEY } = process.env;
+
+const response = await fetch(new URL(`/v1/tokens/${TOKEN}/holders?limit=10`, API_URL), {
+  headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` },
+});
+const page = await response.json();
+if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
+
+// Whole numbers in the smallest unit, so nothing is lost by rounding.
+const raw = (amount) => {
+  const [whole, part = ''] = amount.split('.');
+  return BigInt(whole + part.padEnd(page.decimals, '0'));
+};
+const supply = raw(page.supply);
+const percent = (units) => {
+  const points = (units * 20000n + supply) / (2n * supply);
+  return `${points / 100n}.${String(points % 100n).padStart(2, '0')}%`;
+};
+
+const top = page._embedded.records;
+console.log(`${page.holder_count} holders, supply ${page.supply}`);
+top.forEach((h, i) => console.log(i + 1, h.holder, h.kind, h.balance, percent(BigInt(h.balance_raw))));
+console.log(`the first 3 hold ${percent(top.slice(0, 3).reduce((sum, h) => sum + BigInt(h.balance_raw), 0n))}`);
+```
+
+```python Python
+# pip install requests. Save as holders.py and run: python3 holders.py
+import os
+from decimal import Decimal
+
+import requests
+
+response = requests.get(
+    f"{os.environ['API_URL']}/v1/tokens/{os.environ['TOKEN']}/holders",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    params={"limit": 10},
+    timeout=60,
+)
+page = response.json()
+if not response.ok:
+    raise SystemExit(f"{response.status_code} {page['code']}: {page['error']}")
+
+# Whole numbers in the smallest unit, so nothing is lost by rounding.
+supply = int(Decimal(page["supply"]).scaleb(page["decimals"]))
+
+
+def percent(units):
+    points = (units * 20000 + supply) // (2 * supply)
+    return f"{points // 100}.{points % 100:02d}%"
+
+
+top = page["_embedded"]["records"]
+print(f"{page['holder_count']} holders, supply {page['supply']}")
+for rank, h in enumerate(top, start=1):
+    print(rank, h["holder"], h["kind"], h["balance"], percent(int(h["balance_raw"])))
+print(f"the first 3 hold {percent(sum(int(h['balance_raw']) for h in top[:3]))}")
+```
+
+</CodeGroup>
+
+```text
+6 holders, supply 100000.0000000
+1 GCNT2JONPSEBZTV2J4KAI22AK23SCM523WWMQKND3RUNRLYK2IP6KPNX trustline 49750.0000000 49.75%
+2 GD54HXRUQUEW43UKKRTTX7YREYZERCQVT7OMCLIUQQXZ5Q3T76LCZ7DL trustline 25000.0000000 25.00%
+3 GAADTMPQYSLJVFMBYSYKXRK7YMRA2IQFTGDGD642DMNOFKKPVZRBAI3P trustline 12525.0000000 12.53%
+4 GAFW6HWMHIR7UTVOAOMIZ7OJJVWHWOMCJGKHPF5QFNY2FU7OIKOTL7VG trustline 8000.0000000 8.00%
+5 GA7J4FRRDYVOOQYM4W33C6BL5LKFSTVMSGPV7BF7NUXEASCIDMOWHGXB trustline 4000.0000000 4.00%
+6 GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5 trustline 725.0000000 0.73%
+the first 3 hold 87.28%
+```
+
+One account has half of this token. If it sells, the price follows.
+
+## Read the numbers right
+
+- **A contract is not a person.** `kind` is `contract` for a pool, a vault or a lending market. Such a holder has the
+  tokens of many people, so look at it apart from accounts (`trustline`, or `native` for XLM).
+- **One address can stand for many customers.** An exchange or a custodian keeps their tokens in one account.
+- **`supply` is `null`** when the supply of the token is not known. Leave the share out then.
+- **`decimals` is `null`** for a few contract tokens. Then `balance` is in the smallest unit and has no point.
+
+## Go on
+
+| You want | Do this |
+| --- | --- |
+| More than 10 | `limit` up to 200, then follow `_links.next.href` |
+| No dust | `min_balance=1` leaves out who has less than 1 |
+| The rank of one address | `GET /v1/tokens/{token}/holders/{address}`, see [token holders](/tokens/holders) |
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. Holders cost 25 credits for every started 100
+records, so this list costs 25. See [usage and limits](/guides/limits#token-and-wallet-api).
+
+## Next
+
+- [Real token or imitation](/guides/tokens/real-or-imitation): be sure that you look at the right one.
+- [Pay the holders of a day](/guides/tokens/record-date): use the list for a payout.
+- [Token holders](/tokens/holders): filters, order and how to read a long list.

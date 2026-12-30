@@ -1,0 +1,151 @@
+---
+title: Last payments of an account
+sidebarTitle: Last payments
+description: List the newest payments that an account sent or received, with direction, amount and token.
+---
+
+A wallet shows it on its home screen, and a support team opens it when a customer asks "did my money
+arrive?". One request to the [History API](/history/overview) answers both.
+
+You need a Testnet API key (`lum_test_...`).
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+This guide reads a small Testnet wallet:
+
+```bash
+export WALLET='GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5'
+```
+
+## List the payments
+
+`include_fees=false` leaves out the network fees. What stays are transfers, and tokens that an issuer issued to
+the account (`mint`) or took back from it (`burn`, `clawback`).
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS -G "$API_URL/v1/history/accounts/$WALLET" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'include_fees=false' \
+  --data-urlencode 'limit=10' |
+  jq -r --arg me "$WALLET" '._embedded.records[]
+    | "\(.closed_at) \(if .to == $me then "in" else "out" end) \(.amount) \(.asset // .contract_address) \(.type)"'
+```
+
+```javascript JavaScript
+// Node 18+. Save as payments.mjs and run: node payments.mjs
+const { API_URL, WALLET, LUMEUS_API_KEY } = process.env;
+
+const url = new URL(`/v1/history/accounts/${WALLET}`, API_URL);
+url.searchParams.set('include_fees', 'false');
+url.searchParams.set('limit', '10');
+
+const response = await fetch(url, { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+const page = await response.json();
+if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
+
+for (const p of page._embedded.records) {
+  const direction = p.to === WALLET ? 'in' : 'out';
+  // A contract token has no asset: show its contract instead.
+  console.log(p.closed_at, direction, p.amount, p.asset ?? p.contract_address, p.type);
+}
+```
+
+```python Python
+# pip install requests. Save as payments.py and run: python3 payments.py
+import os
+
+import requests
+
+wallet = os.environ["WALLET"]
+response = requests.get(
+    f"{os.environ['API_URL']}/v1/history/accounts/{wallet}",
+    headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+    params={"include_fees": "false", "limit": 10},
+    timeout=60,
+)
+page = response.json()
+if not response.ok:
+    raise SystemExit(f"{response.status_code} {page['code']}: {page['error']}")
+
+for p in page["_embedded"]["records"]:
+    direction = "in" if p.get("to") == wallet else "out"
+    # A contract token has no asset: show its contract instead.
+    print(p["closed_at"], direction, p["amount"], p.get("asset") or p["contract_address"], p["type"])
+```
+
+</CodeGroup>
+
+The newest three of the lines:
+
+```text
+2026-12-30T10:48:42Z in 5.0000000 native transfer
+2026-12-30T10:48:37Z out 25.0000000 DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ transfer
+2026-12-30T10:48:32Z in 250.0000000 DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ transfer
+```
+
+`native` is XLM, the coin of the network. Every other token has its issuer in its name, because anyone can issue a
+token with the code of another one.
+
+## Look at one payment
+
+Ask for the newest incoming payment and read the whole record. `tx_hash` opens it in any Stellar explorer:
+
+```bash
+curl --fail-with-body -sS -G "$API_URL/v1/history/accounts/$WALLET" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'type=transfer' \
+  --data-urlencode 'direction=in' \
+  --data-urlencode 'limit=1' |
+  jq '._embedded.records[0]'
+```
+
+```json
+{
+  "id": "testnet:6520812:58",
+  "kind": "token_transfer",
+  "type": "transfer",
+  "network": "testnet",
+  "ledger": 6520812,
+  "closed_at": "2026-12-30T10:48:42Z",
+  "tx_hash": "5e6ee6762a105f553e1d3750c7951c7e8bb13540232c81f6b2dea362967f799c",
+  "asset": "native",
+  "from": "GD54HXRUQUEW43UKKRTTX7YREYZERCQVT7OMCLIUQQXZ5Q3T76LCZ7DL",
+  "to": "GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5",
+  "amount": "5.0000000",
+  "amount_raw": "50000000"
+}
+```
+
+## Ask for less, or for more
+
+| You want | Add |
+| --- | --- |
+| Only money that came in, or went out | `direction=in` or `direction=out` |
+| Only one token | `token=native`, `token=CODE:ISSUER` or `token=C...` |
+| Only payments with one other address | `counterparty=G...` |
+| A time range | `since` (included) and `until` (not included), as a time or a ledger number |
+| The next page | The path in `_links.next.href` |
+
+## What can go wrong
+
+- **An issuer looks at its own account.** Tokens that it issued to others are not in the list. Read them with the
+  [history of the token](/history/tokens).
+- **Amounts as numbers.** `amount` is a text. Calculate with `amount_raw`, a whole number in the smallest unit, and
+  never with floating point.
+- **An empty page that has a `next` link.** With a filter that happens. Follow the link until `range_complete` is `true`.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. A page costs 10 credits for every
+started 100 records, so this list costs 10. With `type`, `token` or `counterparty` you pay for the records that we
+looked at, up to the largest page of your plan. See [usage and limits](/guides/limits#credits).
+
+## Next
+
+- [Copy an account's history](/guides/history/sync-account): keep all of it in your database.
+- [See payments arrive live](/guides/streams/live-payments): show the next one without asking again.
+- [Account filters](/history/overview#account-filters): every filter and how they combine.

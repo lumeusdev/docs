@@ -1,0 +1,155 @@
+---
+title: Find the accounts of a key
+sidebarTitle: Accounts of a key
+description: A user connects a key. Show every account that it can sign for, and whether it can pay alone.
+---
+
+People and companies often have more accounts than keys: one key signs for a private wallet, for the payroll and together with
+others for the treasury. After a sign-in, a wallet should offer all of them. This guide finds the accounts of a key and says
+what the key may do on each, with the [Wallet API](/wallets/overview#find-the-accounts-of-a-signer).
+
+You need a Testnet API key (`lum_test_...`). It must be a secret one: browser keys cannot search by key.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+The sample key signs for three accounts:
+
+```bash
+export KEY='GCYRMBMFDQNQBUEV77DXPQBRUGA2XGZVRPPGN7UB7N43JHA2SSTVZ75Z'
+```
+
+## 1. Ask for the accounts
+
+```bash
+curl --fail-with-body -sS -G "$API_URL/v1/wallets" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "signer=$KEY" |
+  jq '[._embedded.records[] | {address, weight}]'
+```
+
+```json
+[
+  {
+    "address": "GB37DPNLKTNK5NZIDW5F3BKKUHY7GIYII2EJWRIPRT7PKRYH4BR4XSQO",
+    "weight": 1
+  },
+  {
+    "address": "GCYRMBMFDQNQBUEV77DXPQBRUGA2XGZVRPPGN7UB7N43JHA2SSTVZ75Z",
+    "weight": 1
+  },
+  {
+    "address": "GDC5TCR3HUZPSBCMH4T3WHNPYMEVALAWIMXXCJHJWHACOVOUKYWZEMUV",
+    "weight": 1
+  }
+]
+```
+
+`weight` is how much the signature of this key counts. Whether that is enough depends on the account.
+
+## 2. See what the key may do
+
+A payment needs the `medium` threshold of the account. The program compares the two, account by account:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS -G "$API_URL/v1/wallets" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "signer=$KEY" |
+  jq -r '._embedded.records[] | "\(.address) \(.weight)"' > accounts.txt
+
+while read -r ADDRESS WEIGHT; do
+  curl --fail-with-body -sS "$API_URL/v1/wallets/$ADDRESS" \
+    -H "Authorization: Bearer $LUMEUS_API_KEY" |
+    jq -r --argjson weight "$WEIGHT" '.thresholds.medium as $needed
+      | "\(.address) \(.spendable) XLM, \(if $weight >= $needed then "can pay alone"
+          else "needs more signatures: has \($weight) of \($needed)" end)"'
+done < accounts.txt
+```
+
+```javascript JavaScript
+// Node 18+. Save as accounts.mjs and run: node accounts.mjs
+const { API_URL, KEY, LUMEUS_API_KEY } = process.env;
+
+async function get(path) {
+  const response = await fetch(new URL(path, API_URL), { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+  const body = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${body.code}: ${body.error}`);
+  return body;
+}
+
+let href = `/v1/wallets?signer=${KEY}`;
+while (href) {
+  const page = await get(href);
+  for (const { address, weight } of page._embedded.records) {
+    const wallet = await get(`/v1/wallets/${address}`);
+    const needed = wallet.thresholds.medium;
+    const can = weight >= needed ? 'can pay alone' : `needs more signatures: has ${weight} of ${needed}`;
+    console.log(`${address} ${wallet.spendable} XLM, ${can}`);
+  }
+  href = page._links.next?.href;
+}
+```
+
+```python Python
+# pip install requests. Save as accounts.py and run: python3 accounts.py
+import os
+
+import requests
+
+
+def get(path):
+    response = requests.get(
+        os.environ["API_URL"] + path,
+        headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+        timeout=60,
+    )
+    body = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {body['code']}: {body['error']}")
+    return body
+
+
+href = f"/v1/wallets?signer={os.environ['KEY']}"
+while href:
+    page = get(href)
+    for record in page["_embedded"]["records"]:
+        wallet = get(f"/v1/wallets/{record['address']}")
+        weight, needed = record["weight"], wallet["thresholds"]["medium"]
+        can = "can pay alone" if weight >= needed else f"needs more signatures: has {weight} of {needed}"
+        print(f"{record['address']} {wallet['spendable']} XLM, {can}")
+    href = page["_links"].get("next", {}).get("href")
+```
+
+</CodeGroup>
+
+```text
+GB37DPNLKTNK5NZIDW5F3BKKUHY7GIYII2EJWRIPRT7PKRYH4BR4XSQO 97.9999700 XLM, needs more signatures: has 1 of 2
+GCYRMBMFDQNQBUEV77DXPQBRUGA2XGZVRPPGN7UB7N43JHA2SSTVZ75Z 99.0000000 XLM, can pay alone
+GDC5TCR3HUZPSBCMH4T3WHNPYMEVALAWIMXXCJHJWHACOVOUKYWZEMUV 98.4999900 XLM, needs more signatures: has 1 of 2
+```
+
+Offer the first and the third account too, and say that a second person has to sign.
+
+## What can go wrong
+
+- **A key is not proven by its address.** Anyone can type this key. Before you show private data, let the user sign a challenge,
+  for example with SEP-10.
+- **Strangers can add a key.** Anyone may name your user's key as a signer of their own account. Show such an account only after your user says
+  that it is theirs.
+- **`thresholds` is `null`.** The signers of this account are not known. Say so, and never read it as "can pay alone".
+- **`503 index_not_ready`.** Wait for the time in `Retry-After` and ask again.
+- **Changing the signers** needs the `high` threshold, not `medium`.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. The search costs 5 credits for every started 100 accounts, and each
+wallet profile 5. The example here costs 20.
+
+## Next
+
+- [Audit an account's signers](/guides/history/signer-changes): when a key was added or removed.
+- [Home screen of a wallet](/guides/wallets/home-screen): the balances of the account that the user chose.
+- [Who can sign](/wallets/overview#who-can-sign): weights and thresholds explained.

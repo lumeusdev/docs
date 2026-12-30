@@ -1,0 +1,147 @@
+---
+title: Home screen of a wallet
+sidebarTitle: Home screen of a wallet
+description: Show every token of a wallet, how much of it can be sent, and which ones to be careful with.
+---
+
+The first screen of a wallet answers three questions: what do I have, what can I send, and is this token the real one? One request
+to the [Wallet API](/wallets/overview) has it all for any Stellar address. You register nothing and need no private key.
+
+You need a Testnet API key (`lum_test_...`). In a web page, use a [browser key](/guides/browser-keys) instead.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+This Testnet wallet has XLM, a dollar, a share of a fund, and a token that only calls itself USDC:
+
+```bash
+export WALLET='GD3ZW3CMM5K6YE3A5F77KRV6NWQXTBFMRCVBY4VNYZPCD24ZGUUSPCR5'
+```
+
+## Show the balances
+
+The program prints the balance, what can be sent now, and the token. Tokens on your own list show their name.
+Every other token shows who issued it:
+
+<CodeGroup>
+
+```bash curl
+curl --fail-with-body -sS -G "$API_URL/v1/wallets/$WALLET/balances" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode 'limit=200' |
+  jq -r '{ native: "XLM", "DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ": "Demo Dollar" } as $mine
+    | ._embedded.records[]
+    | (.issuer // .contract_id) as $by
+    | (.flags | map(select(. == "impersonation_risk" or . == "likely_spam"))) as $risks
+    | "\(.balance) (can send \(.spendable // "?")) \($mine[.asset] // "\(.symbol // .code // "token") by \($by[:4])...\($by[-4:])")\(if ($risks | length) > 0 then " WARNING" else "" end)"'
+```
+
+```javascript JavaScript
+// Node 18+. Save as balances.mjs and run: node balances.mjs
+const { API_URL, WALLET, LUMEUS_API_KEY } = process.env;
+
+// The tokens that you know, by their full ID. Never by the code alone.
+const mine = {
+  native: 'XLM',
+  'DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ': 'Demo Dollar',
+};
+
+let href = `/v1/wallets/${WALLET}/balances?limit=200`;
+while (href) {
+  const response = await fetch(new URL(href, API_URL), { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+  const page = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${page.code}: ${page.error}`);
+
+  for (const h of page._embedded.records) {
+    const by = h.issuer ?? h.contract_id;
+    const name = mine[h.asset] ?? `${h.symbol ?? h.code ?? 'token'} by ${by.slice(0, 4)}...${by.slice(-4)}`;
+    const risky = h.flags.some((flag) => ['impersonation_risk', 'likely_spam'].includes(flag));
+    console.log(`${h.balance} (can send ${h.spendable ?? '?'}) ${name}${risky ? ' WARNING' : ''}`);
+  }
+  href = page._links.next?.href;
+}
+```
+
+```python Python
+# pip install requests. Save as balances.py and run: python3 balances.py
+import os
+
+import requests
+
+base = os.environ["API_URL"]
+headers = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
+
+# The tokens that you know, by their full ID. Never by the code alone.
+mine = {
+    "native": "XLM",
+    "DUSD:GC7YNOGV7JSWKSQEGT3QVWTBQXKR5GHHHEVVXDQKH4CCC63II6BSL2UQ": "Demo Dollar",
+}
+
+href = f"/v1/wallets/{os.environ['WALLET']}/balances?limit=200"
+while href:
+    response = requests.get(base + href, headers=headers, timeout=60)
+    page = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {page['code']}: {page['error']}")
+
+    for h in page["_embedded"]["records"]:
+        by = h["issuer"] or h["contract_id"]
+        name = mine.get(h["asset"]) or f"{h['symbol'] or h['code'] or 'token'} by {by[:4]}...{by[-4:]}"
+        risky = {"impersonation_risk", "likely_spam"} & set(h["flags"])
+        print(f"{h['balance']} (can send {h['spendable'] or '?'}) {name}{' WARNING' if risky else ''}")
+    href = page["_links"].get("next", {}).get("href")
+```
+
+</CodeGroup>
+
+```text
+100.0000000 (can send 100.0000000) DFUND by GCCV...YVDX
+725.0000000 (can send 725.0000000) Demo Dollar
+1000.0000000 (can send 1000.0000000) USDC by GB6U...GVP4
+104.9999600 (can send 101.4999600) XLM
+```
+
+The USDC in this wallet is not the one of Circle. Anyone can send such a token around, so a wallet should
+never show the code alone. [Real token or imitation](/guides/tokens/real-or-imitation) goes further into this.
+
+## Why less XLM can be sent
+
+Every account keeps a small part of its XLM as a **reserve**, and each token that it can hold adds to it. The answer names the numbers:
+
+```bash
+curl --fail-with-body -sS "$API_URL/v1/wallets/$WALLET/balances?limit=1" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" |
+  jq '.account | {balance, spendable, minimum_balance, subentries}'
+```
+
+```json
+{
+  "balance": "104.9999600",
+  "spendable": "101.4999600",
+  "minimum_balance": "3.5000000",
+  "subentries": 5
+}
+```
+
+Show `spendable` next to a Send button. The network fee also comes out of it, so leave a little XLM.
+
+## What can go wrong
+
+- **`account` is `null`.** Nobody has funded this address yet. The first payment to it must create the account: show "not active yet"
+  and no error.
+- **`spendable` is `0` with a balance.** The issuer has not approved the account, or froze it. `authorized` is `false` then.
+- **`spendable` is `null`.** That is normal for tokens in a contract and for pool shares.
+- **`decimals` is `null`.** Then the balance has no decimal point: it counts the smallest unit.
+- **Lots of worthless tokens.** `min_balance=0.01` leaves out dust.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. Balances cost 5 credits for every started 100 records, so
+one opening of this screen costs 5 for almost every wallet.
+
+## Next
+
+- [Last payments of an account](/guides/history/last-payments): the second part of a home screen.
+- [Alert on balance changes](/guides/webhooks/balance-alerts): learn about a change without asking.
+- [Balances](/wallets/balances): every field and filter.

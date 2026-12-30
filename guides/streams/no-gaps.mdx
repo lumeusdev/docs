@@ -1,0 +1,231 @@
+---
+title: Go on after a break
+sidebarTitle: Go on after a break
+description: Store every payment exactly once, also when your program or the network was down.
+---
+
+A custodian or an exchange that misses one deposit has an angry customer, and one that counts it twice has lost money. This guide builds
+a program on [Streams](/streams/reconnect) that does neither: stop it at any point, start it an hour later, and its
+database is complete.
+
+The idea is one sentence: store the event and your place in the stream **in the same database transaction**.
+
+You need a Testnet API key (`lum_test_...`), and a secret one.
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+```bash
+export ACCOUNT='paste-your-G...-account'
+```
+
+## 1. See a cursor
+
+Every message has a `cursor`, your place in the stream. Also the end of a ledger has one, so your place moves on when nobody
+pays you. This opens a stream and shows the first message:
+
+```bash
+curl -N --fail-with-body -sS -G "$API_URL/v1/stream" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" \
+  --data-urlencode "address=$ACCOUNT" 2>/dev/null |
+  while read -r LINE; do
+    case "$LINE" in data:*) echo "${LINE#data: }"; break ;; esac
+  done
+```
+
+```json
+{
+  "cursor": "0028007657831006207-2147483647",
+  "ledger": 6521041,
+  "closed_at": "2026-12-30T11:07:47Z"
+}
+```
+
+Send this value as `cursor` when you connect, and you get everything that came after it, up to 7 days back.
+
+## 2. Run the program
+
+It keeps two tables in SQLite: the events, each with a unique key, and the cursor. When the connection ends, it waits a little
+longer each time and connects again:
+
+<CodeGroup>
+
+```javascript JavaScript
+// Node 22.13+, which has SQLite. Save as deposits.mjs and run: node deposits.mjs
+import { DatabaseSync } from 'node:sqlite';
+
+const { API_URL, ACCOUNT, LUMEUS_API_KEY } = process.env;
+
+const db = new DatabaseSync('deposits.db');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS deposit (network TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY (network, id));
+  CREATE TABLE IF NOT EXISTS place (one INTEGER PRIMARY KEY CHECK (one = 1), cursor TEXT NOT NULL);
+`);
+const insert = db.prepare('INSERT OR IGNORE INTO deposit VALUES (?, ?, ?)');
+const move = db.prepare('INSERT OR REPLACE INTO place VALUES (1, ?)');
+
+// The event and the place in one transaction: both are stored, or neither.
+function handle(frame) {
+  db.exec('BEGIN IMMEDIATE');
+  const e = frame.event;
+  const isNew = e && insert.run(e.network, e.id, JSON.stringify(e)).changes === 1;
+  move.run(frame.cursor);
+  db.exec('COMMIT');
+  if (isNew) console.log(`stored ${e.id} ${e.amount} ${e.asset ?? e.contract_address}`);
+}
+
+async function read() {
+  const query = new URLSearchParams({ address: ACCOUNT, event_type: 'transfer', direction: 'in' });
+  const cursor = db.prepare('SELECT cursor FROM place').get()?.cursor;
+  if (cursor) query.set('cursor', cursor);
+  console.log(cursor ? `going on after ${cursor}` : 'starting now');
+
+  const connection = new AbortController();
+  const silence = setTimeout(() => connection.abort(), 45_000); // Lumeus sends something every 15 seconds
+  try {
+    const response = await fetch(new URL(`/v1/stream?${query}`, API_URL), {
+      headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` },
+      signal: connection.signal,
+    });
+    if (!response.ok) {
+      console.error(response.status, await response.text());
+      if (response.status < 500 && response.status !== 429) process.exit(1); // trying again does not help
+      return;
+    }
+    let text = '';
+    for await (const part of response.body.pipeThrough(new TextDecoderStream())) {
+      silence.refresh();
+      const messages = (text + part).split('\n\n');
+      text = messages.pop(); // not complete yet
+      for (const message of messages) {
+        const data = message.split('\n').find((line) => line.startsWith('data: '));
+        const frame = data && JSON.parse(data.slice(6));
+        if (frame?.code === 'stream_replaced') { console.error(frame.message); process.exit(1); }
+        if (frame?.cursor && !frame.code) { handle(frame); wait = 1; }
+      }
+    }
+  } finally {
+    clearTimeout(silence);
+  }
+}
+
+let wait = 1;
+for (;;) {
+  await read().catch((error) => console.error(error.message));
+  await new Promise((resolve) => setTimeout(resolve, wait * 1000 * (0.5 + Math.random() / 2)));
+  wait = Math.min(wait * 2, 60);
+}
+```
+
+```python Python
+# pip install requests. Save as deposits.py and run: python3 deposits.py
+import json
+import os
+import random
+import sqlite3
+import time
+
+import requests
+
+db = sqlite3.connect("deposits.db", isolation_level=None)
+db.executescript("""
+  CREATE TABLE IF NOT EXISTS deposit (network TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY (network, id));
+  CREATE TABLE IF NOT EXISTS place (one INTEGER PRIMARY KEY CHECK (one = 1), cursor TEXT NOT NULL);
+""")
+
+
+def handle(frame):
+    """The event and the place in one transaction: both are stored, or neither."""
+    e = frame.get("event")
+    db.execute("BEGIN IMMEDIATE")
+    new = e and db.execute("INSERT OR IGNORE INTO deposit VALUES (?, ?, ?)", (e["network"], e["id"], json.dumps(e))).rowcount
+    db.execute("INSERT OR REPLACE INTO place VALUES (1, ?)", (frame["cursor"],))
+    db.execute("COMMIT")
+    if new:
+        print(f"stored {e['id']} {e['amount']} {e.get('asset') or e['contract_address']}", flush=True)
+
+
+def read():
+    global wait
+    query = {"address": os.environ["ACCOUNT"], "event_type": "transfer", "direction": "in"}
+    saved = db.execute("SELECT cursor FROM place").fetchone()
+    if saved:
+        query["cursor"] = saved[0]
+    print(f"going on after {saved[0]}" if saved else "starting now", flush=True)
+
+    headers = {"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"}
+    url = f"{os.environ['API_URL']}/v1/stream"
+    # Lumeus sends something every 15 seconds, so 45 seconds of silence mean a dead connection.
+    with requests.get(url, params=query, headers=headers, stream=True, timeout=(10, 45)) as response:
+        if not response.ok:
+            print(response.status_code, response.text, flush=True)
+            if response.status_code < 500 and response.status_code != 429:
+                raise SystemExit(1)  # trying again does not help
+            return
+        for line in response.iter_lines(chunk_size=1):
+            if not line.startswith(b"data: "):
+                continue
+            frame = json.loads(line[6:])
+            if frame.get("code") == "stream_replaced":
+                raise SystemExit(frame["message"])
+            if "code" not in frame and "cursor" in frame:
+                handle(frame)
+                wait = 1
+
+
+wait = 1
+while True:
+    try:
+        read()
+    except requests.RequestException as error:
+        print(error, flush=True)
+    time.sleep(wait * random.uniform(0.5, 1))
+    wait = min(wait * 2, 60)
+```
+
+</CodeGroup>
+
+## 3. Break it
+
+Send a payment to the account and see it stored. Then stop the program with Ctrl+C, send another payment, and start the program
+again. The payment that came while it was off is the first thing that it stores:
+
+```text
+starting now
+stored testnet:6521052:14 5.0000000 native
+going on after 0028007705075646463-2147483647
+stored testnet:6521058:27 7.0000000 native
+```
+
+Count what you have:
+
+```sql
+SELECT count(*), count(DISTINCT id) FROM deposit;
+```
+
+```text
+2|2
+```
+
+## What can go wrong
+
+- **`410 cursor_expired`.** The program was off for more than 7 days. Fill the hole from the History API first:
+  [when the cursor is too old](/streams/reconnect#when-the-cursor-is-too-old).
+- **You save the cursor first and the event later.** A crash in between loses that event for good. Keep both in one transaction.
+- **You start the program twice.** On Free one stream can be open for each network. The older program gets `stream_replaced` and must stop, as
+  this one does. If it connected again, the two would push each other out for ever.
+- **A `delay` message.** The network closed no ledger for a minute. Keep the connection open, nothing is lost.
+- **After a Testnet reset** ledger numbers begin again. Start with an empty database.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev` and use a `lum_live_...` key. A quiet stream costs 1 credit every 5 minutes, about 8,640 in 30 days.
+The ledgers that you catch up after a break count too: 1 credit for every started 100. See
+[the prices of streams](/guides/billing#prices-of-streams-and-payment-tracking).
+
+## Next
+
+- [Credit customer deposits](/guides/webhooks/credit-deposits): which customer the money is for.
+- [Copy an account's history](/guides/history/sync-account): the same table, filled from the past.
+- [Reconnect without gaps](/streams/reconnect): every error and what to do.

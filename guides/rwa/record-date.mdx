@@ -1,0 +1,189 @@
+---
+title: Fund holders on a record date
+sidebarTitle: Holders on a record date
+description: Get the complete and checked list of who held a tokenized fund at one moment, for a payout or a vote.
+---
+
+A tokenized fund pays its income to everyone who held it at the record date. A list that lacks one holder, or counts a trade that
+came a minute later, means wrong payments and an unhappy auditor. The [RWA API](/rwa/holder-list) gives the list for any moment, and
+the numbers to prove that nothing is missing.
+
+You need a Testnet API key (`lum_test_...`).
+
+import TestnetSetup from '/snippets/testnet-setup.mdx';
+
+<TestnetSetup />
+
+The sample is the Testnet version of USTRY, a token of Etherfuse for United States treasury bonds. The record time is one hour ago:
+
+```bash
+export FUND='USTRY:GC3CW7EDYRTWQ635VDIGY6S4ZUF5L6TQ7AA4MWS7LEQDBLUSZXV7UPS4'
+export RECORD_TIME="$(jq -rn 'now - 3600 | floor | todate')"
+echo "$RECORD_TIME"
+```
+
+## 1. Check that the date is covered
+
+Our records of an asset have a beginning. This costs nothing:
+
+```bash
+curl --fail-with-body -sS "$API_URL/v1/rwa/assets/$FUND/coverage" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" | jq '.coverage | {status, from_time, gaps}'
+```
+
+```json
+{
+  "status": "complete",
+  "from_time": "2026-12-29T20:52:56Z",
+  "gaps": []
+}
+```
+
+Every moment after `from_time` can be asked for.
+
+## 2. Read the list and check it
+
+The first page turns your time into a ledger, and the following pages keep it. So a trade in the meantime changes nothing. The program writes
+`holders.csv`, adds everything up and compares it with the supply at the same ledger. Units in pools and in claimable balances belong to the supply
+too, but to no holder in the list:
+
+<CodeGroup>
+
+```bash curl
+HREF="/v1/rwa/assets/$FUND/holders?as_of_time=$RECORD_TIME&limit=200"
+: > pages.json
+while [ -n "$HREF" ]; do
+  curl --fail-with-body -sS "$API_URL$HREF" -H "Authorization: Bearer $LUMEUS_API_KEY" > page.json
+  cat page.json >> pages.json
+  HREF=$(jq -r '._links.next.href // empty' page.json)
+done
+LEDGER=$(jq -r .read_view.as_of_ledger page.json)
+curl --fail-with-body -sS "$API_URL/v1/rwa/assets/$FUND/supply?as_of_ledger=$LEDGER" \
+  -H "Authorization: Bearer $LUMEUS_API_KEY" > supply.json
+
+jq -r '._embedded.records[] | "\(.holder),\(.balance.amount_raw)"' pages.json > holders.csv
+echo "ledger $LEDGER, data version $(jq .data_version page.json), $(jq -r .data_state page.json), $(jq -r .reconciliation.status page.json)"
+echo "$(wc -l < holders.csv | tr -d ' ') of $(jq .holder_count page.json) holders"
+# awk counts exactly up to 9007199254740992 units; larger sums need the other programs
+HELD=$(awk -F, '{ sum += $2 } END { printf "%.0f", sum }' holders.csv)
+OTHER=$(jq '.supply.parts | (.liquidity_pools.amount_raw | tonumber) + (.claimable_balances.amount_raw | tonumber)' supply.json)
+echo "$HELD units held and $OTHER in pools and claimable balances, supply $(jq -r .supply.total.amount_raw supply.json)"
+```
+
+```javascript JavaScript
+// Node 18+. Save as holders.mjs and run: node holders.mjs
+import { writeFileSync } from 'node:fs';
+
+const { API_URL, FUND, RECORD_TIME, LUMEUS_API_KEY } = process.env;
+
+async function get(href) {
+  const response = await fetch(new URL(href, API_URL), { headers: { Authorization: `Bearer ${LUMEUS_API_KEY}` } });
+  const body = await response.json();
+  if (!response.ok) throw new Error(`${response.status} ${body.code}: ${body.error}`);
+  return body;
+}
+
+const holders = [];
+let page, href = `/v1/rwa/assets/${FUND}/holders?as_of_time=${RECORD_TIME}&limit=200`;
+while (href) {
+  page = await get(href);
+  holders.push(...page._embedded.records);
+  href = page._links.next?.href;
+}
+const ledger = page.read_view.as_of_ledger;
+const { supply } = await get(`/v1/rwa/assets/${FUND}/supply?as_of_ledger=${ledger}`);
+
+const unknown = holders.filter((h) => h.balance.status !== 'known');
+if (unknown.length) throw new Error(`${unknown.length} balances are not known`);
+
+writeFileSync('holders.csv', holders.map((h) => `${h.holder},${h.balance.amount_raw}\n`).join(''));
+const held = holders.reduce((sum, h) => sum + BigInt(h.balance.amount_raw), 0n);
+const other = BigInt(supply.parts.liquidity_pools.amount_raw) + BigInt(supply.parts.claimable_balances.amount_raw);
+console.log(`ledger ${ledger}, data version ${page.data_version}, ${page.data_state}, ${page.reconciliation.status}`);
+console.log(`${holders.length} of ${page.holder_count} holders`);
+console.log(`${held} units held and ${other} in pools and claimable balances, supply ${supply.total.amount_raw}`);
+if (held + other !== BigInt(supply.total.amount_raw)) throw new Error('the list is not complete');
+```
+
+```python Python
+# pip install requests. Save as holders.py and run: python3 holders.py
+import os
+
+import requests
+
+fund = os.environ["FUND"]
+
+
+def get(href, **params):
+    response = requests.get(
+        os.environ["API_URL"] + href,
+        headers={"Authorization": f"Bearer {os.environ['LUMEUS_API_KEY']}"},
+        params=params,
+        timeout=60,
+    )
+    body = response.json()
+    if not response.ok:
+        raise SystemExit(f"{response.status_code} {body['code']}: {body['error']}")
+    return body
+
+
+holders = []
+page = get(f"/v1/rwa/assets/{fund}/holders", as_of_time=os.environ["RECORD_TIME"], limit=200)
+while True:
+    holders += page["_embedded"]["records"]
+    if "next" not in page["_links"]:
+        break
+    page = get(page["_links"]["next"]["href"])
+ledger = page["read_view"]["as_of_ledger"]
+supply = get(f"/v1/rwa/assets/{fund}/supply", as_of_ledger=ledger)["supply"]
+
+unknown = [h for h in holders if h["balance"]["status"] != "known"]
+if unknown:
+    raise SystemExit(f"{len(unknown)} balances are not known")
+
+with open("holders.csv", "w") as file:
+    file.writelines(f"{h['holder']},{h['balance']['amount_raw']}\n" for h in holders)
+held = sum(int(h["balance"]["amount_raw"]) for h in holders)
+other = sum(int(supply["parts"][part]["amount_raw"]) for part in ("liquidity_pools", "claimable_balances"))
+total = int(supply["total"]["amount_raw"])
+print(f"ledger {ledger}, data version {page['data_version']}, {page['data_state']}, {page['reconciliation']['status']}")
+print(f"{len(holders)} of {page['holder_count']} holders")
+print(f"{held} units held and {other} in pools and claimable balances, supply {total}")
+if held + other != total:
+    raise SystemExit("the list is not complete")
+```
+
+</CodeGroup>
+
+```text
+ledger 6520445, data version 2, ok, matched
+220 of 220 holders
+34554012738270 units held and 0 in pools and claimable balances, supply 34554012738270
+```
+
+The two sums are equal, so no holder is missing. `ok` and `matched` say that our records agree with the network. Use the list only when you see `ok`, and
+`matched` or `explained`.
+
+## 3. Keep the proof
+
+Write down the ledger and the data version. With `as_of_ledger` and `data_version` anyone can read the same list again next year, also when a
+[correction](/rwa/corrections) came in between. To work out what each holder gets, take the
+[program for the shares](/guides/tokens/record-date#3-work-out-the-shares): it reads this `holders.csv`.
+
+## What can go wrong
+
+- **`409 history_unavailable`.** The time is before `from_time`, or not over yet. The message names the range.
+- **An address is not a person.** A custodian holds for many people with one address. Ask it for its own list.
+- **Contracts are in the list.** An address with `C` can be a wallet, a lending market or a bridge. Decide what your fund's rules say about them.
+- **`data_state` is not `ok`.** The answer says in `problems` what we doubt. Wait, or take a ledger from before the problem.
+
+## On Mainnet
+
+Set `API_URL` to `https://api.lumeus.dev`, use a `lum_live_...` key and the Mainnet issuer of the fund. Holders cost 25 credits for every started 100, and
+the supply 25. The sample here would cost 100. How far back you can ask depends on [your plan](/guides/limits#plan-limits).
+
+## Next
+
+- [A signed list for the auditor](/guides/rwa/signed-report): the same list, with a signature.
+- [Check a transfer of a fund](/guides/rwa/check-transfer): before you send units to a holder.
+- [Holder list on a date](/rwa/holder-list): every step in detail.
